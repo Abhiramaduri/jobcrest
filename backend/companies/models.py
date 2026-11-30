@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from django.utils.text import slugify
 from accounts.models import User
 import uuid
@@ -13,6 +14,11 @@ class Company(models.Model):
         ('201-500', '201-500'),
         ('500+', '500+'),
     )
+    VERIFICATION_STATUS_CHOICES = (
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    )
     name = models.CharField(max_length=255)
     slug = models.SlugField(unique=True, blank=True)
     logo = models.ImageField(upload_to='company_logos/', blank=True, null=True)
@@ -22,12 +28,62 @@ class Company(models.Model):
     company_size = models.CharField(max_length=20, choices=SIZE_CHOICES, blank=True)
     founded_year = models.PositiveBigIntegerField(blank=True, null=True)
     location = models.CharField(max_length=255, blank=True)
+    is_verified = models.BooleanField(default=False, db_index=True)
+    verification_status = models.CharField(
+        max_length=20,
+        choices=VERIFICATION_STATUS_CHOICES,
+        default='pending',
+        db_index=True,
+    )
+    verification_notes = models.TextField(blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verified_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='verified_companies',
+    )
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_companies')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def approve(self, admin_user=None, notes=''):
+        """Marks the company as verified and approved by an administrator."""
+        self.is_verified = True
+        self.verification_status = 'approved'
+        self.verification_notes = notes or ''
+        self.verified_at = timezone.now()
+        if admin_user is not None:
+            self.verified_by = admin_user
+        self.save(update_fields=[
+            'is_verified', 'verification_status', 'verification_notes', 'verified_at', 'verified_by'
+        ])
+
+    def reject(self, admin_user=None, notes=''):
+        """Rejects company verification and revokes publishing privileges."""
+        self.is_verified = False
+        self.verification_status = 'rejected'
+        self.verification_notes = notes or ''
+        self.verified_at = timezone.now()
+        if admin_user is not None:
+            self.verified_by = admin_user
+        self.save(update_fields=[
+            'is_verified', 'verification_status', 'verification_notes', 'verified_at', 'verified_by'
+        ])
 
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = slugify(self.name)[:50].rstrip('-')
+        if self.is_verified and self.verification_status == 'pending':
+            self.verification_status = 'approved'
+            if not self.verified_at:
+                self.verified_at = timezone.now()
+        elif self.verification_status == 'approved' and not self.is_verified:
+            self.is_verified = True
+            if not self.verified_at:
+                self.verified_at = timezone.now()
+        elif self.verification_status in ('pending', 'rejected') and self.is_verified:
+            self.is_verified = False
         super().save(*args, **kwargs)
 
     def __str__(self):

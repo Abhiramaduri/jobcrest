@@ -8,15 +8,18 @@ import {
   Search,
   ExternalLink,
   Briefcase,
+  Flag,
 } from 'lucide-react';
 import companyApi from '../api/companyApi';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
+import ReportModal from '../components/common/ReportModal';
 
 export const Companies = () => {
   const [companies, setCompanies] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [reportingCompany, setReportingCompany] = useState(null);
 
   useEffect(() => {
     companyApi
@@ -127,16 +130,35 @@ export const Companies = () => {
                   )}
                 </div>
 
-                <Link
-                  to={`/jobs?search=${encodeURIComponent(c.name)}`}
-                  className="font-bold text-wine-deep hover:text-wine-burgundy hover:underline flex items-center gap-0.5"
-                >
-                  Jobs &rarr;
-                </Link>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setReportingCompany(c)}
+                    className="p-1 text-ink-subtle hover:text-rose-600 transition-colors"
+                    title={`Report ${c.name}`}
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                  <Link
+                    to={`/jobs?search=${encodeURIComponent(c.name)}`}
+                    className="font-bold text-wine-deep hover:text-wine-burgundy hover:underline flex items-center gap-0.5"
+                  >
+                    Jobs &rarr;
+                  </Link>
+                </div>
               </div>
             </div>
           ))}
         </div>
+      )}
+
+      {reportingCompany && (
+        <ReportModal
+          isOpen={Boolean(reportingCompany)}
+          onClose={() => setReportingCompany(null)}
+          reportType="company"
+          targetTitle={reportingCompany.name}
+          targetIdentifier={reportingCompany.slug}
+        />
       )}
     </div>
   );

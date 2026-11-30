@@ -78,6 +78,21 @@ export const jobsApi = {
     const response = await axiosInstance.get('/jobs/skills/');
     return response.data;
   },
+
+  reportContent: async (reportData) => {
+    const response = await axiosInstance.post('/reports/', reportData);
+    return response.data;
+  },
+
+  getAdminReports: async (params = {}) => {
+    const response = await axiosInstance.get('/admin/reports/', { params });
+    return response.data;
+  },
+
+  updateAdminReport: async (id, data) => {
+    const response = await axiosInstance.patch(`/admin/reports/${id}/`, data);
+    return response.data;
+  },
 };
 
 export default jobsApi;

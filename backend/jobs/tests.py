@@ -120,7 +120,7 @@ class JobLifecycleAndPermissionsTests(TestCase):
         )
         self.seeker_profile = JobSeekerProfile.objects.create(user=self.seeker_user, full_name="Seeker One")
 
-        self.company = Company.objects.create(name="Job Corp", slug="job-corp", created_by=self.emp_user)
+        self.company = Company.objects.create(name="Job Corp", slug="job-corp", created_by=self.emp_user, is_verified=True)
         self.emp_profile = EmployerProfile.objects.create(user=self.emp_user, company=self.company, is_company_admin=True)
         self.other_emp_profile = EmployerProfile.objects.create(user=self.other_emp_user, company=self.company)
         self.category = JobCategory.objects.create(name="Engineering", slug="engineering")
@@ -318,3 +318,229 @@ class JobLifecycleAndPermissionsTests(TestCase):
         res_unsave = self.client.delete(f"/api/jobs/{self.published_job.slug}/unsave/")
         self.assertEqual(res_unsave.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(SavedJob.objects.filter(jobseeker=self.seeker_profile, job=self.published_job).exists())
+
+    def test_unverified_company_cannot_publish_until_verified(self):
+        """Unverified companies can save drafts but receive 403 if trying to publish jobs."""
+        unverified_user = User.objects.create_user(
+            username="fake_razorpay", email="fake@example.com", password="StrongPassword123!", user_type="employer"
+        )
+        unverified_company = Company.objects.create(
+            name="Razorpay Impersonator", slug="razorpay-impersonator", created_by=unverified_user
+        )
+        EmployerProfile.objects.create(user=unverified_user, company=unverified_company, is_company_admin=True)
+
+        self.client.force_authenticate(user=unverified_user)
+        publish_payload = {
+            "title": "Senior Payments Engineer",
+            "category": self.category.id,
+            "description": "Payments infra",
+            "responsibilities": "Build ledgers",
+            "job_type": "full-time",
+            "status": "published",
+        }
+        res_pub = self.client.post("/api/jobs/", publish_payload)
+        self.assertEqual(res_pub.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Saving as draft is permitted
+        draft_payload = {**publish_payload, "status": "draft"}
+        res_draft = self.client.post("/api/jobs/", draft_payload)
+        self.assertEqual(res_draft.status_code, status.HTTP_201_CREATED)
+        draft_slug = res_draft.data["slug"]
+
+        # Promoting draft to published while unverified is blocked
+        res_promote = self.client.patch(f"/api/jobs/{draft_slug}/status/", {"status": "published"})
+        self.assertEqual(res_promote.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Once verified by admin, publishing succeeds
+        unverified_company.approve()
+        res_promote_ok = self.client.patch(f"/api/jobs/{draft_slug}/status/", {"status": "published"})
+        self.assertEqual(res_promote_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_promote_ok.data["status"], "published")
+
+    def test_auto_close_expired_jobs_task_and_command(self):
+        """Background task and management command close only expired published jobs."""
+        from datetime import date, timedelta
+        from django.core.management import call_command
+        from jobs.tasks import auto_close_expired_jobs
+
+        yesterday = date.today() - timedelta(days=1)
+        tomorrow = date.today() + timedelta(days=5)
+
+        expired_job = Job.objects.create(
+            title="Expired Role",
+            slug="expired-role",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.category,
+            description="Old",
+            responsibilities="Old",
+            job_type="full-time",
+            status="published",
+            application_deadline=yesterday,
+        )
+        active_job = Job.objects.create(
+            title="Active Future Role",
+            slug="active-future-role",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.category,
+            description="Future",
+            responsibilities="Future",
+            job_type="full-time",
+            status="published",
+            application_deadline=tomorrow,
+        )
+
+        closed_count = auto_close_expired_jobs()
+        self.assertEqual(closed_count, 1)
+
+        expired_job.refresh_from_db()
+        active_job.refresh_from_db()
+        self.assertEqual(expired_job.status, "closed")
+        self.assertEqual(active_job.status, "published")
+
+        # Calling management command again finds 0 remaining expired jobs
+        call_command("close_expired_jobs")
+
+
+class ContentReportingAndAnalyticsTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin_user = User.objects.create_user(
+            username="report_admin",
+            email="admin@jobcrest.com",
+            password="StrongPassword123!",
+            user_type="admin",
+            is_staff=True,
+        )
+        self.user = User.objects.create_user(
+            username="vigilant_user",
+            email="reporter@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.emp_user = User.objects.create_user(
+            username="scam_poster",
+            email="scammer@example.com",
+            password="StrongPassword123!",
+            user_type="employer",
+        )
+        self.company = Company.objects.create(
+            name="Suspicious LLC",
+            slug="suspicious-llc",
+            created_by=self.emp_user,
+            is_verified=True,
+        )
+        self.emp_profile = EmployerProfile.objects.create(
+            user=self.emp_user,
+            company=self.company,
+            is_company_admin=True,
+        )
+        self.category = JobCategory.objects.create(name="Design", slug="design")
+        self.job = Job.objects.create(
+            title="Suspicious Remote Designer",
+            slug="suspicious-remote-designer",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.category,
+            description="Fee required to interview",
+            responsibilities="Pay money",
+            job_type="remote",
+            status="published",
+        )
+
+    def test_report_job_submission(self):
+        """Authenticated or anonymous users can file a moderation report for a job."""
+        self.client.force_authenticate(user=self.user)
+        payload = {
+            "report_type": "job",
+            "job_identifier": self.job.slug,
+            "reason": "fraud_scam",
+            "details": "They asked for $500 application fee via WhatsApp.",
+        }
+        res = self.client.post("/api/reports/", payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["report_type"], "job")
+        self.assertEqual(res.data["reason"], "fraud_scam")
+        self.assertEqual(res.data["status"], "pending")
+
+        from jobs.models import ContentReport
+        self.assertTrue(ContentReport.objects.filter(job=self.job, reason="fraud_scam").exists())
+
+    def test_report_company_submission(self):
+        """Users can report a company for impersonation or policy violations."""
+        payload = {
+            "report_type": "company",
+            "company_identifier": self.company.slug,
+            "reason": "impersonation",
+            "details": "Pretending to be Stripe.",
+            "reporter_email": "anonymous@example.com",
+        }
+        res = self.client.post("/api/reports/", payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["company_name"], "Suspicious LLC")
+
+    def test_admin_reports_list_and_resolution(self):
+        """Platform admins can view reports and take moderation actions such as closing the job."""
+        from jobs.models import ContentReport
+        report = ContentReport.objects.create(
+            report_type="job",
+            job=self.job,
+            company=self.company,
+            reporter=self.user,
+            reason="fraud_scam",
+            details="Scam job",
+            status="pending",
+        )
+
+        # Non-admin cannot view reports
+        self.client.force_authenticate(user=self.user)
+        res_unauth = self.client.get("/api/admin/reports/")
+        self.assertEqual(res_unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin can view reports
+        self.client.force_authenticate(user=self.admin_user)
+        res_list = self.client.get("/api/admin/reports/?status=pending")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+
+        # Admin takes action: close the job and resolve report
+        res_action = self.client.patch(
+            f"/api/admin/reports/{report.pk}/",
+            {"action": "close_job", "admin_notes": "Confirmed scam, closed listing."},
+        )
+        self.assertEqual(res_action.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_action.data["status"], "action_taken")
+
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, "closed")
+
+    def test_admin_analytics_service_and_endpoints(self):
+        """Analytics engine generates real-time platform KPIs for admin dashboard and API."""
+        from config.analytics import get_platform_analytics
+
+        data = get_platform_analytics()
+        self.assertIn("users", data)
+        self.assertIn("companies", data)
+        self.assertIn("jobs", data)
+        self.assertIn("applications", data)
+        self.assertIn("moderation", data)
+        self.assertGreaterEqual(data["users"]["total"], 3)
+        self.assertGreaterEqual(data["jobs"]["total"], 1)
+
+        # API endpoint returns same data for admin
+        self.client.force_authenticate(user=self.admin_user)
+        res_api = self.client.get("/api/admin/analytics/")
+        self.assertEqual(res_api.status_code, status.HTTP_200_OK)
+        self.assertIn("moderation", res_api.data)
+
+        # Non-admin is blocked with 403
+        self.client.force_authenticate(user=self.user)
+        res_api_blocked = self.client.get("/api/admin/analytics/")
+        self.assertEqual(res_api_blocked.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin HTML view returns 200 for staff
+        self.client.force_login(self.admin_user)
+        res_html = self.client.get("/admin/analytics/")
+        self.assertEqual(res_html.status_code, status.HTTP_200_OK)
+        self.assertIn(b"Platform Analytics", res_html.content)
+

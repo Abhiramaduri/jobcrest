@@ -13,4 +13,9 @@ urlpatterns = [
     path('jobs/<slug:slug>/status/', views.job_status_update_view, name='job-status-update'),
     # path('jobs/<slug:slug>/applicants/', views.job_applicants_view, name='job-applicants'),
     path('jobs/<slug:slug>/', views.job_detail_view, name='job-detail'),
+
+    # Moderation & Reporting
+    path('reports/', views.create_report_view, name='report-create'),
+    path('admin/reports/', views.admin_reports_list_view, name='admin-reports-list'),
+    path('admin/reports/<str:pk>/', views.admin_report_detail_view, name='admin-report-detail'),
 ]

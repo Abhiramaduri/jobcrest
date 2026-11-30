@@ -1,12 +1,13 @@
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated, AllowAny, IsAdminUser
 from django.shortcuts import get_object_or_404
 
 from .models import Company, EmployerProfile
 from .serializers import CompanySerializer, CompanyListSerializer, EmployerProfileSerializer
 from accounts.permissions import IsEmployer
+from notifications.services import create_notification
 
 
 @api_view(['GET','POST'])
@@ -77,7 +78,6 @@ def company_detail_view(request,slug):
 
 
 
-
 #------------------------------ Recruiters (EmployerProfile) ----------------------
 
 
@@ -115,3 +115,61 @@ def employer_profile_view(request):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data)
+
+#------------------------------------ Admin Company Verification -----------------------------------------
+
+def _is_platform_admin(user):
+    return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser or getattr(user, 'user_type', '') == 'admin'))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def pending_companies_view(request):
+    """Lists companies awaiting admin verification (admin/staff only)."""
+    if not _is_platform_admin(request.user):
+        return Response({"detail": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+    pending = Company.objects.filter(verification_status='pending').order_by('-created_at')
+    return Response(CompanySerializer(pending, many=True).data)
+
+
+@api_view(['PATCH', 'POST'])
+@permission_classes([IsAuthenticated])
+def company_verify_view(request, slug):
+    """
+    Admin-only endpoint to approve or reject a company's verification status.
+    Prevents unverified accounts from impersonating established companies.
+    """
+    if not _is_platform_admin(request.user):
+        return Response({"detail": "Only platform administrators can verify companies."}, status=status.HTTP_403_FORBIDDEN)
+
+    company = get_object_or_404(Company, slug=slug)
+    action_val = (request.data.get('action') or request.data.get('verification_status') or '').strip().lower()
+    notes = (request.data.get('notes') or request.data.get('verification_notes') or '').strip()
+
+    if action_val in ('approve', 'approved', 'verify', 'verified'):
+        company.approve(admin_user=request.user, notes=notes)
+        if company.created_by:
+            create_notification(
+                user=company.created_by,
+                title=f"Company Verified: {company.name}",
+                message=f"Your company '{company.name}' has been verified by JobCrest administrators. You can now publish jobs live.",
+                notification_type='general',
+            )
+        return Response(CompanySerializer(company).data, status=status.HTTP_200_OK)
+
+    if action_val in ('reject', 'rejected'):
+        company.reject(admin_user=request.user, notes=notes)
+        if company.created_by:
+            reason_suffix = f" Reason: {notes}" if notes else ""
+            create_notification(
+                user=company.created_by,
+                title=f"Company Verification Rejected: {company.name}",
+                message=f"Verification for '{company.name}' was not approved.{reason_suffix}",
+                notification_type='general',
+            )
+        return Response(CompanySerializer(company).data, status=status.HTTP_200_OK)
+
+    return Response(
+        {"detail": "Invalid action. Provide 'approve' or 'reject'."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )

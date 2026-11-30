@@ -517,3 +517,122 @@ class LogoutTokenErrorTests(TestCase):
         self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("invalid or expired", res_bad.data.get("detail", "").lower())
 
+
+class ResumeSkillParsingTaskTests(TestCase):
+    def setUp(self):
+        from accounts.models import Skill
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="resume_parser_user",
+            email="parser@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.profile = JobSeekerProfile.objects.create(user=self.user, full_name="Parser Candidate")
+        self.skill_python = Skill.objects.create(name="Python")
+        self.skill_django = Skill.objects.create(name="Django")
+        self.skill_rust = Skill.objects.create(name="Rust")
+
+    def test_resume_upload_triggers_skill_extraction_task(self):
+        """Uploading a valid PDF resume triggers Celery skill extraction and attaches matching skills."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from accounts.models import JobSeekerSkill
+
+        pdf_bytes = b"%PDF-1.4\n1 0 obj\n(Experienced Python and Django backend engineer)\nendobj\n%%EOF"
+        uploaded = SimpleUploadedFile("candidate_cv.pdf", pdf_bytes, content_type="application/pdf")
+
+        self.client.force_authenticate(user=self.user)
+        res = self.client.post("/api/jobseeker/profile/resume/", {"resume": uploaded}, format="multipart")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        attached_names = set(
+            JobSeekerSkill.objects.filter(jobseeker=self.profile).values_list("skill__name", flat=True)
+        )
+        self.assertIn("Python", attached_names)
+        self.assertIn("Django", attached_names)
+        self.assertNotIn("Rust", attached_names)
+
+    def test_docx_text_extraction_matches_skills(self):
+        """DOCX XML extraction extracts skills cleanly without external dependencies."""
+        import io
+        import zipfile
+        from accounts.models import Skill
+        from accounts.tasks import extract_text_from_resume_bytes, match_skills_in_text
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                "<w:document><w:body><w:p><w:r><w:t>Built services with Python and Rust.</w:t></w:r></w:p></w:body></w:document>",
+            )
+        text = extract_text_from_resume_bytes("cv.docx", buf.getvalue())
+        matched = {s.name for s in match_skills_in_text(text, Skill.objects.all())}
+        self.assertEqual(matched, {"Python", "Rust"})
+
+
+class UserBanAndModerationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin_user = User.objects.create_user(
+            username="super_mod",
+            email="mod@jobcrest.com",
+            password="StrongPassword123!",
+            user_type="admin",
+            is_staff=True,
+        )
+        self.target_user = User.objects.create_user(
+            username="bad_actor",
+            email="badactor@example.com",
+            password="StrongPassword123!",
+            user_type="employer",
+        )
+
+    def test_banned_user_login_blocked_with_403(self):
+        """Banning an account sets is_banned=True and prevents login with 403 Forbidden."""
+        self.target_user.ban(admin_user=self.admin_user, reason="Posted fake hiring solicitations")
+        self.assertTrue(self.target_user.is_banned)
+        self.assertFalse(self.target_user.is_active)
+
+        res = self.client.post("/api/auth/login/", {
+            "username": "bad_actor",
+            "password": "StrongPassword123!",
+        })
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("suspended", res.data.get("detail", "").lower())
+        self.assertIn("fake hiring solicitations", res.data.get("detail", ""))
+
+    def test_admin_users_api_list_ban_and_unban(self):
+        """Only platform admins can list users and execute ban/unban mutations."""
+        # Non-admin rejected with 403
+        self.client.force_authenticate(user=self.target_user)
+        res_list_unauth = self.client.get("/api/admin/users/")
+        self.assertEqual(res_list_unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        res_ban_unauth = self.client.post(f"/api/admin/users/{self.target_user.pk}/ban/", {"reason": "Abuse"})
+        self.assertEqual(res_ban_unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin succeeds
+        self.client.force_authenticate(user=self.admin_user)
+        res_list = self.client.get("/api/admin/users/?search=bad_actor")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        usernames = [u["username"] for u in (res_list.data.get("results") or res_list.data)]
+        self.assertIn("bad_actor", usernames)
+
+        # Ban user via API
+        res_ban = self.client.post(
+            f"/api/admin/users/{self.target_user.pk}/ban/",
+            {"reason": "Violated terms of service"},
+        )
+        self.assertEqual(res_ban.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_ban.data["is_banned"])
+        self.target_user.refresh_from_db()
+        self.assertTrue(self.target_user.is_banned)
+
+        # Unban user via API
+        res_unban = self.client.post(f"/api/admin/users/{self.target_user.pk}/unban/")
+        self.assertEqual(res_unban.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_unban.data["is_banned"])
+        self.target_user.refresh_from_db()
+        self.assertFalse(self.target_user.is_banned)
+
+

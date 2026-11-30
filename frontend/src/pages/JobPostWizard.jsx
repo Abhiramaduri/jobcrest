@@ -12,9 +12,11 @@ import {
   Send,
   X,
   Plus,
+  ShieldAlert,
 } from 'lucide-react';
 import jobsApi from '../api/jobsApi';
 import profileApi from '../api/profileApi';
+import companyApi from '../api/companyApi';
 import Input from '../components/common/Input';
 import Button from '../components/common/Button';
 import CurrencySelector from '../components/common/CurrencySelector';
@@ -28,6 +30,7 @@ export const JobPostWizard = () => {
   const [allSkills, setAllSkills] = useState([]);
   const [selectedSkills, setSelectedSkills] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCompanyVerified, setIsCompanyVerified] = useState(true);
 
   const {
     register,
@@ -66,10 +69,14 @@ export const JobPostWizard = () => {
     Promise.all([
       jobsApi.getCategories().catch(() => []),
       profileApi.getAllSkillsRepo().catch(() => []),
+      companyApi.getEmployerProfile().catch(() => null),
     ])
-      .then(([cats, sks]) => {
+      .then(([cats, sks, empProfile]) => {
         setCategories(cats || []);
         setAllSkills(sks || []);
+        if (empProfile && typeof empProfile.company_is_verified === 'boolean') {
+          setIsCompanyVerified(empProfile.company_is_verified);
+        }
       })
       .catch((err) => console.error('Failed to load taxonomies:', err));
   }, []);
@@ -411,6 +418,14 @@ export const JobPostWizard = () => {
           </div>
 
           {/* Action CTAs */}
+          {!isCompanyVerified && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
+              <ShieldAlert className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
+              <span>
+                Your company is currently pending admin verification. You can save this job as a <strong>Draft</strong> now, and publish it live once verified.
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-end gap-3 pt-6 border-t border-sand-border">
             <Button
               type="button"
@@ -427,6 +442,7 @@ export const JobPostWizard = () => {
               variant="primary"
               size="md"
               icon={Send}
+              disabled={!isCompanyVerified}
               isLoading={isSubmitting}
               onClick={handleSubmit((data) => onSubmit(data, 'published'))}
             >

@@ -18,8 +18,37 @@ class User(AbstractUser):
     user_type = models.CharField(max_length=20, choices=USER_TYPE_CHOICES)
     phone_number = models.CharField(max_length=15, blank=True)
     is_verified = models.BooleanField(default=False)
+    is_banned = models.BooleanField(default=False, db_index=True)
+    ban_reason = models.TextField(blank=True)
+    banned_at = models.DateTimeField(null=True, blank=True)
+    banned_by = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='banned_users',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def ban(self, admin_user=None, reason=''):
+        """Bans the user, deactivates login/JWT access, and records audit metadata."""
+        self.is_banned = True
+        self.is_active = False
+        self.ban_reason = reason or ''
+        self.banned_at = timezone.now()
+        if admin_user is not None:
+            self.banned_by = admin_user
+        self.save(update_fields=['is_banned', 'is_active', 'ban_reason', 'banned_at', 'banned_by'])
+
+    def unban(self):
+        """Restores user account access and clears ban metadata."""
+        self.is_banned = False
+        self.is_active = True
+        self.ban_reason = ''
+        self.banned_at = None
+        self.banned_by = None
+        self.save(update_fields=['is_banned', 'is_active', 'ban_reason', 'banned_at', 'banned_by'])
 
     def __str__(self):
         return self.username

@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import JobCategory, Job, SavedJob
+from .models import JobCategory, Job, SavedJob, ContentReport
 from accounts.models import Skill
 from accounts.serializers import SkillSerializer
 from companies.serializers import CompanyListSerializer
@@ -66,3 +66,47 @@ class SavedJobSerializer(serializers.ModelSerializer):
         model = SavedJob
         fields = ('id', 'uuid', 'job', 'saved_at')
         read_only_fields = ('id', 'uuid', 'saved_at')
+
+
+class ContentReportSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source='uuid', read_only=True)
+    job_title = serializers.CharField(source='job.title', read_only=True)
+    job_slug = serializers.CharField(source='job.slug', read_only=True)
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    company_slug = serializers.CharField(source='company.slug', read_only=True)
+    reporter_username = serializers.CharField(source='reporter.username', read_only=True)
+    reviewed_by_username = serializers.CharField(source='reviewed_by.username', read_only=True)
+
+    class Meta:
+        model = ContentReport
+        fields = (
+            'id', 'uuid', 'report_type', 'job', 'job_title', 'job_slug',
+            'company', 'company_name', 'company_slug', 'reporter', 'reporter_username',
+            'reporter_email', 'reason', 'details', 'status', 'admin_notes',
+            'reviewed_by', 'reviewed_by_username', 'reviewed_at', 'created_at', 'updated_at',
+        )
+        read_only_fields = ('id', 'uuid', 'reporter', 'reviewed_by', 'reviewed_at', 'created_at', 'updated_at')
+
+
+class ContentReportCreateSerializer(serializers.ModelSerializer):
+    job_identifier = serializers.CharField(required=False, write_only=True, allow_blank=True)
+    company_identifier = serializers.CharField(required=False, write_only=True, allow_blank=True)
+
+    class Meta:
+        model = ContentReport
+        fields = ('report_type', 'job_identifier', 'company_identifier', 'reason', 'details', 'reporter_email')
+
+    def validate(self, attrs):
+        report_type = attrs.get('report_type')
+        job_id = attrs.get('job_identifier')
+        comp_id = attrs.get('company_identifier')
+
+        if report_type == 'job':
+            if not job_id:
+                raise serializers.ValidationError({"job_identifier": "job_identifier is required when report_type is 'job'."})
+        elif report_type == 'company':
+            if not comp_id:
+                raise serializers.ValidationError({"company_identifier": "company_identifier is required when report_type is 'company'."})
+        else:
+            raise serializers.ValidationError({"report_type": "report_type must be 'job' or 'company'."})
+        return attrs

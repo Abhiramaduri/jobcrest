@@ -38,5 +38,10 @@ urlpatterns = [
     path('jobseeker/skills/', views.skill_list_create_view, name='skills-list-create'),
     path('jobseeker/skills/<str:pk>/', views.skill_delete_view, name='skill-delete'),
     path('skills/', views.all_skills_list_view, name='all-skills'),
+
+    # Admin User Moderation
+    path('admin/users/', views.admin_users_list_view, name='admin-users-list'),
+    path('admin/users/<str:pk>/ban/', views.admin_ban_user_view, name='admin-ban-user'),
+    path('admin/users/<str:pk>/unban/', views.admin_unban_user_view, name='admin-unban-user'),
 ]
 

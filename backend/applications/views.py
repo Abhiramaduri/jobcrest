@@ -16,7 +16,7 @@ from accounts.models import JobSeekerProfile
 from accounts.permissions import isJobSeeker, IsEmployer, IsJobSeeker
 from accounts.lookup import get_object_by_uuid_or_id
 from companies.models import EmployerProfile
-from notifications.emails import send_interview_invite_email
+from notifications.tasks import send_interview_invite_email_task
 
 #---------------------------- Apply to a job ----------------------------------------
 
@@ -213,7 +213,7 @@ def interview_create_view(request):
             notes='Interview Scheduled.'
         )
 
-    send_interview_invite_email(interview)
+    send_interview_invite_email_task.delay(interview.pk)
     return Response(InterviewSerializer(interview).data, status=status.HTTP_201_CREATED)
 
 @api_view(['GET', 'PUT', 'PATCH'])
@@ -252,7 +252,7 @@ def interview_detail_view(request, pk):
         or updated_interview.mode != old_mode
         or updated_interview.meeting_link != old_link
     ):
-        send_interview_invite_email(updated_interview, rescheduled=True)
+        send_interview_invite_email_task.delay(updated_interview.pk, rescheduled=True)
 
     return Response(serializer.data)
 

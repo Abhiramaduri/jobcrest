@@ -9,6 +9,7 @@ import {
   Save,
   Plus,
   ShieldCheck,
+  ShieldAlert,
   UserCheck,
 } from 'lucide-react';
 import companyApi from '../api/companyApi';
@@ -38,7 +39,14 @@ export const EmployerCompany = () => {
     try {
       const empData = await companyApi.getEmployerProfile();
       setProfile(empData);
-      if (empData?.company) {
+      if (empData?.company_slug) {
+        const [fullComp, recs] = await Promise.all([
+          companyApi.getCompany(empData.company_slug).catch(() => null),
+          companyApi.getCompanyRecruiters(empData.company_slug).catch(() => []),
+        ]);
+        if (fullComp) setCompany(fullComp);
+        setRecruiters(recs || []);
+      } else if (empData?.company && typeof empData.company === 'object') {
         setCompany(empData.company);
         if (empData.company.slug) {
           const recs = await companyApi.getCompanyRecruiters(empData.company.slug).catch(() => []);
@@ -118,9 +126,22 @@ export const EmployerCompany = () => {
             {(company?.name || 'C')[0]}
           </div>
           <div>
-            <h3 className="font-display text-2xl font-bold text-ink-charcoal">
-              {company?.name || 'Set Up Organization Profile'}
-            </h3>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h3 className="font-display text-2xl font-bold text-ink-charcoal">
+                {company?.name || 'Set Up Organization Profile'}
+              </h3>
+              {company?.slug && (
+                company.is_verified ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Verified
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                    <ShieldAlert className="w-3.5 h-3.5" /> {company.verification_status === 'rejected' ? 'Rejected' : 'Pending Verification'}
+                  </span>
+                )
+              )}
+            </div>
             <p className="text-xs text-ink-muted">
               {company?.slug ? `jobcrest.com/companies/${company.slug}` : 'Complete organization details to display on your postings'}
             </p>

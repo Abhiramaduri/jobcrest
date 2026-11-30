@@ -34,6 +34,8 @@ services:
       - DB_HOST=db
       - DB_PORT=5432
       - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_TASK_ALWAYS_EAGER=False
       - NUM_PROXIES=1
       - USE_X_FORWARDED_HOST=True
       - ALLOWED_HOSTS=localhost,127.0.0.1,load_balancer
@@ -63,9 +65,40 @@ services:
       - DB_HOST=db
       - DB_PORT=5432
       - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_TASK_ALWAYS_EAGER=False
       - NUM_PROXIES=1
       - USE_X_FORWARDED_HOST=True
       - ALLOWED_HOSTS=localhost,127.0.0.1,load_balancer
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - jobcrest_net
+
+  # ─────────────────────────────────────────────────────────
+  # CELERY WORKER (Async Emails, Resume Parsing, Expired Jobs)
+  # ─────────────────────────────────────────────────────────
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jobcrest_celery_worker
+    restart: unless-stopped
+    command: celery -A config worker --loglevel=info
+    environment:
+      - DEBUG=False
+      - DB_ENGINE=django.db.backends.postgresql
+      - DB_NAME=jobcrest
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_TASK_ALWAYS_EAGER=False
     depends_on:
       db:
         condition: service_healthy

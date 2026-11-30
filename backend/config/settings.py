@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import sys
 from pathlib import Path
 from decouple import AutoConfig, Csv
 
@@ -18,6 +19,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Decouple configuration initialized with BASE_DIR search path
 config = AutoConfig(search_path=str(BASE_DIR))
+
+_is_testing = 'test' in sys.argv
+_staticfiles_backend = (
+    'django.contrib.staticfiles.storage.StaticFilesStorage'
+    if _is_testing
+    else 'whitenoise.storage.CompressedStaticFilesStorage'
+)
 
 
 # Quick-start development settings - unsuitable for production
@@ -92,7 +100,7 @@ if USE_S3 or AWS_STORAGE_BUCKET_NAME:
             },
         },
         'staticfiles': {
-            'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+            'BACKEND': _staticfiles_backend,
         },
     }
     DEFAULT_FILE_STORAGE = 'storages.backends.s3.S3Storage'
@@ -106,7 +114,7 @@ else:
             'BACKEND': 'django.core.files.storage.FileSystemStorage',
         },
         'staticfiles': {
-            'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+            'BACKEND': _staticfiles_backend,
         },
     }
     DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
@@ -191,7 +199,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -304,3 +312,20 @@ else:
         else 'django.core.mail.backends.smtp.EmailBackend'
     )
     EMAIL_BACKEND = config('EMAIL_BACKEND', default=_default_backend)
+
+
+# ==========================================
+# Celery / Background Task Configuration
+# ==========================================
+CELERY_BROKER_URL = config('CELERY_BROKER_URL', default=config('REDIS_URL', default='redis://localhost:6379/0'))
+CELERY_RESULT_BACKEND = config('CELERY_RESULT_BACKEND', default=CELERY_BROKER_URL)
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 300  # 5 minute hard limit
+
+# When True, tasks execute synchronously (inline) — perfect for testing & dev without a worker.
+CELERY_TASK_ALWAYS_EAGER = config('CELERY_TASK_ALWAYS_EAGER', default=True, cast=bool)
+CELERY_TASK_EAGER_PROPAGATES = config('CELERY_TASK_EAGER_PROPAGATES', default=True, cast=bool)

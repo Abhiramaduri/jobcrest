@@ -34,8 +34,11 @@ class UserSerilizer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ('id', 'uuid', 'username', 'email', 'user_type', 'phone_number', 'is_verified', 'created_at')
-        read_only_fields = ('id', 'uuid', 'is_verified', 'created_at')
+        fields = (
+            'id', 'uuid', 'username', 'email', 'user_type', 'phone_number',
+            'is_verified', 'is_banned', 'ban_reason', 'banned_at', 'created_at',
+        )
+        read_only_fields = ('id', 'uuid', 'is_verified', 'is_banned', 'ban_reason', 'banned_at', 'created_at')
 
 UserSerializer = UserSerilizer
 

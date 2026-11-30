@@ -13,12 +13,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Share2,
+  Flag,
 } from 'lucide-react';
 import jobsApi from '../api/jobsApi';
 import { useAuth } from '../context/AuthContext';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 import ApplyModal from '../components/jobs/ApplyModal';
+import ReportModal from '../components/common/ReportModal';
 import { getCurrency, formatSalaryWithCurrency } from '../utils/currencies';
 import toast from 'react-hot-toast';
 
@@ -32,6 +34,7 @@ export const JobDetail = () => {
   const [isSaved, setIsSaved] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
 
   useEffect(() => {
     const fetchJob = async () => {
@@ -220,6 +223,13 @@ export const JobDetail = () => {
               title={isSaved ? 'Bookmarked' : 'Save Opportunity'}
             >
               <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+            </button>
+            <button
+              onClick={() => setIsReportModalOpen(true)}
+              className="p-3 rounded-xl border border-sand-border text-ink-muted hover:text-rose-600 hover:bg-rose-50 transition-all"
+              title="Report this job posting"
+            >
+              <Flag className="w-4 h-4" />
             </button>
             <Button
               variant="primary"
@@ -426,6 +436,15 @@ export const JobDetail = () => {
         onApplicationSuccess={() => {
           navigate('/applications');
         }}
+      />
+
+      {/* Report Job Modal */}
+      <ReportModal
+        isOpen={isReportModalOpen}
+        onClose={() => setIsReportModalOpen(false)}
+        reportType="job"
+        targetTitle={job.title}
+        targetIdentifier={job.slug}
       />
     </div>
   );

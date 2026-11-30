@@ -123,3 +123,63 @@ class CompanyAndEmployerTests(TestCase):
         self.client.force_authenticate(user=non_admin_emp)
         res_add = self.client.post(f"/api/companies/{self.company.slug}/recruiters/", {"designation": "HR"})
         self.assertEqual(res_add.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_company_verification_admin_approval_and_rejection(self):
+        """New companies default to pending; only admins can approve or reject them."""
+        from notifications.models import Notification
+
+        self.assertFalse(self.company.is_verified)
+        self.assertEqual(self.company.verification_status, "pending")
+
+        # Non-admin employer cannot list pending or verify
+        self.client.force_authenticate(user=self.emp_user)
+        res_pending_emp = self.client.get("/api/companies/pending/")
+        self.assertEqual(res_pending_emp.status_code, status.HTTP_403_FORBIDDEN)
+
+        res_verify_emp = self.client.patch(
+            f"/api/companies/{self.company.slug}/verify/",
+            {"action": "approve"},
+        )
+        self.assertEqual(res_verify_emp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin user can list pending and approve
+        admin_user = User.objects.create_user(
+            username="platform_admin",
+            email="admin@jobcrest.com",
+            password="StrongPassword123!",
+            user_type="admin",
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=admin_user)
+
+        res_pending = self.client.get("/api/companies/pending/")
+        self.assertEqual(res_pending.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_pending.data), 1)
+        self.assertEqual(res_pending.data[0]["slug"], self.company.slug)
+
+        res_approve = self.client.patch(
+            f"/api/companies/{self.company.slug}/verify/",
+            {"action": "approve", "notes": "Domain & incorporation verified."},
+        )
+        self.assertEqual(res_approve.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_approve.data["is_verified"])
+        self.assertEqual(res_approve.data["verification_status"], "approved")
+
+        self.company.refresh_from_db()
+        self.assertTrue(self.company.is_verified)
+        self.assertEqual(self.company.verified_by, admin_user)
+        self.assertTrue(
+            Notification.objects.filter(user=self.emp_user, title__icontains="Company Verified").exists()
+        )
+
+        # Admin can also reject with notes
+        res_reject = self.client.patch(
+            f"/api/companies/{self.company.slug}/verify/",
+            {"action": "reject", "notes": "Could not verify official domain."},
+        )
+        self.assertEqual(res_reject.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_reject.data["is_verified"])
+        self.assertEqual(res_reject.data["verification_status"], "rejected")
+        self.assertTrue(
+            Notification.objects.filter(user=self.emp_user, title__icontains="Rejected").exists()
+        )

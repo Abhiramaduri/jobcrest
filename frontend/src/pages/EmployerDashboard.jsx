@@ -12,6 +12,8 @@ import {
   Clock,
   Building2,
   Video,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import jobsApi from '../api/jobsApi';
 import applicationsApi from '../api/applicationsApi';
@@ -46,7 +48,21 @@ export const EmployerDashboard = () => {
       ]);
       setPostings(Array.isArray(jobsData) ? jobsData : (jobsData.results || []));
       setInterviews(Array.isArray(ivData) ? ivData : (ivData.results || []));
-      if (compData?.company) setCompany(compData.company);
+      if (compData?.company_slug) {
+        const fullComp = await companyApi.getCompany(compData.company_slug).catch(() => null);
+        setCompany(fullComp || {
+          name: compData.company_name,
+          slug: compData.company_slug,
+          is_verified: compData.company_is_verified,
+          verification_status: compData.company_verification_status,
+        });
+      } else if (compData?.company_name) {
+        setCompany({
+          name: compData.company_name,
+          is_verified: compData.company_is_verified,
+          verification_status: compData.company_verification_status,
+        });
+      }
     } catch (err) {
       console.error('Failed to load employer dashboard:', err);
       toast.error('Failed to load dashboard metrics');
@@ -67,9 +83,22 @@ export const EmployerDashboard = () => {
       {/* Welcome Banner */}
       <div className="bg-white rounded-3xl border border-sand-border p-6 sm:p-8 shadow-wine-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-1">
-          <Badge variant="default" size="sm">
-            Recruiter Workspace
-          </Badge>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge variant="default" size="sm">
+              Recruiter Workspace
+            </Badge>
+            {company && (
+              company.is_verified ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Verified Company
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                  <ShieldAlert className="w-3.5 h-3.5" /> {company.verification_status === 'rejected' ? 'Verification Rejected' : 'Pending Verification'}
+                </span>
+              )
+            )}
+          </div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-wine-deep">
             Employer Command Center
           </h1>
@@ -91,6 +120,23 @@ export const EmployerDashboard = () => {
           </Link>
         </div>
       </div>
+
+      {/* Company Verification Alert Banner */}
+      {company && !company.is_verified && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 sm:p-5 flex items-start gap-3.5 shadow-xs">
+          <ShieldAlert className="w-5 h-5 text-amber-700 flex-shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-sm text-amber-900 space-y-1">
+            <p className="font-bold">
+              {company.verification_status === 'rejected'
+                ? `Verification for ${company.name} was not approved`
+                : `${company.name} is pending administrator verification`}
+            </p>
+            <p className="text-amber-800/90 text-xs">
+              To protect candidates from impersonation, only verified companies can publish jobs live. You can prepare and save job drafts while our team reviews your company profile.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">

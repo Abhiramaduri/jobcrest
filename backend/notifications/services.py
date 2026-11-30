@@ -1,6 +1,8 @@
 from .models import Notification
-from .emails import send_application_received_email, send_status_update_email
-
+from .tasks import (
+    send_application_received_email_task,
+    send_status_update_email_task,
+)
 
 STATUS_LABELS = {
     'applied': 'Applied',
@@ -33,6 +35,8 @@ def notify_for_status_history(history):
     - Withdrawal ('withdrawn') -> notifies the posting employer.
     - Interview scheduled ('interview_scheduled') -> notifies the applicant with type 'interview_scheduled'.
     - Other pipeline status changes -> notifies the applicant with type 'application_update'.
+
+    Emails are dispatched asynchronously via Celery tasks.
     """
     application = history.application
     job = application.job
@@ -42,7 +46,7 @@ def notify_for_status_history(history):
     new_status = history.new_status
 
     if new_status == 'applied' and not history.old_status:
-        send_application_received_email(application)
+        send_application_received_email_task.delay(application.pk)
         if employer_user:
             return create_notification(
                 user=employer_user,
@@ -53,7 +57,7 @@ def notify_for_status_history(history):
         return None
 
     if new_status == 'withdrawn':
-        send_status_update_email(application, history.old_status, 'withdrawn', history.notes)
+        send_status_update_email_task.delay(application.pk, history.old_status, 'withdrawn', history.notes)
         if employer_user:
             return create_notification(
                 user=employer_user,
@@ -69,7 +73,7 @@ def notify_for_status_history(history):
     if new_status == 'interview_scheduled':
         # When created via interview_create_view, the rich .ics invite is dispatched directly there.
         if history.notes != 'Interview Scheduled.':
-            send_status_update_email(application, history.old_status, new_status, history.notes)
+            send_status_update_email_task.delay(application.pk, history.old_status, new_status, history.notes)
         return create_notification(
             user=applicant_user,
             title=f"Interview Scheduled: {job.title}",
@@ -77,7 +81,7 @@ def notify_for_status_history(history):
             notification_type='interview_scheduled',
         )
 
-    send_status_update_email(application, history.old_status, new_status, history.notes)
+    send_status_update_email_task.delay(application.pk, history.old_status, new_status, history.notes)
     friendly_status = STATUS_LABELS.get(new_status, new_status.replace('_', ' ').title())
     return create_notification(
         user=applicant_user,

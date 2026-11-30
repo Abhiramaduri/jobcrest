@@ -45,6 +45,11 @@ export const companyApi = {
     const response = await axiosInstance.patch('/employers/profile/', profileData);
     return response.data;
   },
+
+  verifyCompany: async (slug, action, notes = '') => {
+    const response = await axiosInstance.patch(`/companies/${slug}/verify/`, { action, notes });
+    return response.data;
+  },
 };
 
 export default companyApi;

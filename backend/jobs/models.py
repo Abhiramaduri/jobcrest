@@ -1,7 +1,7 @@
 from django.db import models
 from django.utils.text import slugify
 from companies.models import Company, EmployerProfile
-from accounts.models import Skill
+from accounts.models import Skill, User
 import uuid
 
 
@@ -79,4 +79,48 @@ class SavedJob(models.Model):
 
     def __str__(self):
         return f"{self.jobseeker} saved {self.job}"
+
+
+class ContentReport(models.Model):
+    REPORT_TYPE_CHOICES = (
+        ('job', 'Job Posting'),
+        ('company', 'Company'),
+    )
+    REASON_CHOICES = (
+        ('spam', 'Spam / Misleading'),
+        ('fraud_scam', 'Fraud / Scam / Fee Demanded'),
+        ('impersonation', 'Impersonation of Company'),
+        ('harassment', 'Offensive / Harassment'),
+        ('expired_fake', 'Expired / Closed / Fake Posting'),
+        ('other', 'Other'),
+    )
+    STATUS_CHOICES = (
+        ('pending', 'Pending Review'),
+        ('under_review', 'Under Review'),
+        ('action_taken', 'Action Taken'),
+        ('dismissed', 'Dismissed'),
+    )
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    report_type = models.CharField(max_length=20, choices=REPORT_TYPE_CHOICES, db_index=True)
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, null=True, blank=True, related_name='reports')
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, null=True, blank=True, related_name='reports')
+    reporter = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_reports')
+    reporter_email = models.EmailField(blank=True)
+    reason = models.CharField(max_length=30, choices=REASON_CHOICES)
+    details = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True)
+    admin_notes = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_reports')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        target = self.job.title if self.job else (self.company.name if self.company else "Unknown")
+        return f"Report #{self.id} [{self.report_type}] on '{target}' - {self.status}"
+
     

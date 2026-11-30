@@ -14,6 +14,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
+from django.db.models import Q
 from django.core.mail import send_mail
 from django.conf import settings as django_settings
 from django.core.files.storage import default_storage
@@ -29,16 +30,17 @@ from .throttles import (
 from notifications.emails import (
     send_otp_email_message,
     send_verify_email,
-    send_welcome_email,
     verify_email_token,
 )
+from notifications.tasks import send_welcome_email_task
+from .tasks import parse_resume_skills_task
 from rest_framework import status
 
 from .serializers import (
     RegisterSerializer, UserSerilizer, JobSeekerProfileSerializer,
     SkillSerializer, JobSeekerSkillSerializer, EducationSerializer, ExperienceSerializer
 )
-from .permissions import isJobSeeker
+from .permissions import isJobSeeker, IsPlatformAdmin
 
 
 # ─────────────────────────────────────────────────────────
@@ -113,7 +115,7 @@ def register_view(request):
     otp_obj.is_used = True
     otp_obj.save()
 
-    send_welcome_email(user)
+    send_welcome_email_task.delay(user.pk)
 
     refresh = RefreshToken.for_user(user)
     return Response({
@@ -163,7 +165,7 @@ def verify_email_view(request):
     if not user.is_verified:
         user.is_verified = True
         user.save(update_fields=['is_verified'])
-        send_welcome_email(user)
+        send_welcome_email_task.delay(user.pk)
 
     return Response({'detail': 'Email verified successfully.'}, status=status.HTTP_200_OK)
 
@@ -194,6 +196,16 @@ def login_view(request):
 
     user = authenticate(username=username, password=password)
     if user is None:
+        # Check if account exists and is banned
+        existing_user = User.objects.filter(username=username).first()
+        if existing_user and getattr(existing_user, 'is_banned', False):
+            if existing_user.check_password(password):
+                reason_msg = f" Reason: {existing_user.ban_reason}" if existing_user.ban_reason else ""
+                return Response(
+                    {'detail': f'Your account has been suspended by an administrator.{reason_msg}'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
         locked, attempts, remaining = record_failed_attempt(username, client_ip)
         if locked:
             mins = max(1, remaining // 60)
@@ -205,6 +217,13 @@ def login_view(request):
         return Response(
             {'detail': f'Invalid credentials. {remaining_attempts} attempt(s) remaining before temporary lockout.'},
             status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    if getattr(user, 'is_banned', False):
+        reason_msg = f" Reason: {user.ban_reason}" if user.ban_reason else ""
+        return Response(
+            {'detail': f'Your account has been suspended by an administrator.{reason_msg}'},
+            status=status.HTTP_403_FORBIDDEN
         )
 
     # Clear failed attempt counters on successful login
@@ -390,6 +409,7 @@ def jobseeker_resume_upload_view(request):
 
     profile.resume = resume_file
     profile.save()
+    parse_resume_skills_task.delay(profile.pk)
     return Response(JobSeekerProfileSerializer(profile, context={'request': request}).data)
 
 
@@ -611,4 +631,63 @@ def health_check_view(request):
         "service": "jobcrest-api",
     }
     return Response(data, status=status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+# ─────────────────────────────────────────────────────────
+# ADMIN USER MODERATION (BAN / UNBAN / LIST)
+# ─────────────────────────────────────────────────────────
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsPlatformAdmin])
+def admin_users_list_view(request):
+    """Admin-only: list all platform users with search and moderation filter."""
+    from rest_framework.settings import api_settings
+
+    queryset = User.objects.all().order_by('-date_joined')
+    search = request.query_params.get('search')
+    if search:
+        queryset = queryset.filter(Q(username__icontains=search) | Q(email__icontains=search))
+
+    is_banned = request.query_params.get('is_banned')
+    if is_banned is not None:
+        if is_banned.lower() in ('true', '1'):
+            queryset = queryset.filter(is_banned=True)
+        elif is_banned.lower() in ('false', '0'):
+            queryset = queryset.filter(is_banned=False)
+
+    user_type = request.query_params.get('user_type')
+    if user_type:
+        queryset = queryset.filter(user_type=user_type)
+
+    paginator_class = api_settings.DEFAULT_PAGINATION_CLASS
+    if paginator_class is not None:
+        paginator = paginator_class()
+        page = paginator.paginate_queryset(queryset, request)
+        if page is not None:
+            return paginator.get_paginated_response(UserSerilizer(page, many=True).data)
+
+    return Response(UserSerilizer(queryset, many=True).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, IsPlatformAdmin])
+def admin_ban_user_view(request, pk):
+    """Admin-only: ban a user, revoke active access, and record audit reason."""
+    target_user = get_object_by_uuid_or_id(User, pk)
+    if target_user.is_superuser or target_user == request.user:
+        return Response({"detail": "Cannot ban a platform superuser or yourself."}, status=status.HTTP_400_BAD_REQUEST)
+
+    reason = request.data.get('reason', '').strip()
+    target_user.ban(admin_user=request.user, reason=reason)
+    return Response(UserSerilizer(target_user).data, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, IsPlatformAdmin])
+def admin_unban_user_view(request, pk):
+    """Admin-only: unban a user and restore account access."""
+    target_user = get_object_by_uuid_or_id(User, pk)
+    target_user.unban()
+    return Response(UserSerilizer(target_user).data, status=status.HTTP_200_OK)
+
 
