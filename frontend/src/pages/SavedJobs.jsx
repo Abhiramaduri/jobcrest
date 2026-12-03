@@ -1,40 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, Briefcase, Trash2, ArrowRight } from 'lucide-react';
-import jobsApi from '../api/jobsApi';
+import { Bookmark, Briefcase, AlertCircle } from 'lucide-react';
+import { useSavedJobsQuery, useToggleSaveJobMutation } from '../hooks/useJobs';
 import JobCard from '../components/jobs/JobCard';
 import Button from '../components/common/Button';
-import toast from 'react-hot-toast';
 
 export const SavedJobs = () => {
-  const [savedJobs, setSavedJobs] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { data, isLoading, isError, refetch } = useSavedJobsQuery(true);
+  const toggleSaveMutation = useToggleSaveJobMutation();
 
-  const loadSavedJobs = async () => {
-    setIsLoading(true);
-    try {
-      const data = await jobsApi.getSavedJobs();
-      setSavedJobs(Array.isArray(data) ? data : (data.results || []));
-    } catch (err) {
-      console.error('Failed to load saved jobs:', err);
-      toast.error('Failed to load saved jobs');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const savedJobs = useMemo(
+    () => (Array.isArray(data) ? data : data?.results || []),
+    [data]
+  );
 
-  useEffect(() => {
-    loadSavedJobs();
-  }, []);
-
-  const handleUnsave = async (job) => {
-    try {
-      await jobsApi.unsaveJob(job.slug);
-      toast.success('Opportunity removed from saved list');
-      setSavedJobs((prev) => prev.filter((item) => item.job?.slug !== job.slug));
-    } catch {
-      toast.error('Failed to unsave job');
-    }
+  const handleUnsave = (job) => {
+    toggleSaveMutation.mutate({ job, isSaved: true });
   };
 
   return (
@@ -61,6 +42,16 @@ export const SavedJobs = () => {
           {[1, 2, 3].map((n) => (
             <div key={n} className="h-56 bg-white rounded-2xl border border-sand-border skeleton" />
           ))}
+        </div>
+      ) : isError ? (
+        <div className="bg-white rounded-3xl border border-rose-200 p-10 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+          <h3 className="font-display text-lg font-bold text-ink-charcoal">
+            Failed to load saved jobs
+          </h3>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
         </div>
       ) : savedJobs.length === 0 ? (
         <div className="bg-white rounded-3xl border border-sand-border p-12 text-center space-y-4 shadow-wine-sm">

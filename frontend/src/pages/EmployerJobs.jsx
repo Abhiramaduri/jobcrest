@@ -1,36 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Briefcase,
   PlusCircle,
   Users,
-  Eye,
   Trash2,
-  Calendar,
-  CheckCircle,
   AlertCircle,
-  ArrowRight,
-  Filter,
 } from 'lucide-react';
-import jobsApi from '../api/jobsApi';
-import applicationsApi from '../api/applicationsApi';
+import {
+  useCloseJobMutation,
+  useMyPostingsQuery,
+  useUpdateJobStatusMutation,
+} from '../hooks/useJobs';
+import {
+  applicationKeys,
+  useJobApplicationsQuery,
+} from '../hooks/useApplications';
 import Button from '../components/common/Button';
 import Badge, { StatusBadge } from '../components/common/Badge';
 import Modal from '../components/common/Modal';
 import ApplicantDetailModal from '../components/applications/ApplicantDetailModal';
 import InterviewScheduleModal from '../components/applications/InterviewScheduleModal';
+import { ListRowSkeleton, ModalListSkeleton } from '../components/common/Skeleton';
 import { formatSalaryWithCurrency } from '../utils/currencies';
-import toast from 'react-hot-toast';
 
 export const EmployerJobs = () => {
-  const [postings, setPostings] = useState([]);
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'published' | 'draft' | 'closed'
-  const [isLoading, setIsLoading] = useState(true);
 
   // Selected job applicants review state
   const [selectedJob, setSelectedJob] = useState(null);
-  const [jobApplicants, setJobApplicants] = useState([]);
-  const [isLoadingApplicants, setIsLoadingApplicants] = useState(false);
   const [isApplicantsModalOpen, setIsApplicantsModalOpen] = useState(false);
 
   // Individual applicant review modal
@@ -41,57 +41,37 @@ export const EmployerJobs = () => {
   const [interviewApp, setInterviewApp] = useState(null);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
 
-  const loadPostings = async () => {
-    setIsLoading(true);
-    try {
-      const data = await jobsApi.getMyPostings();
-      setPostings(Array.isArray(data) ? data : (data.results || []));
-    } catch (err) {
-      console.error('Failed to load employer jobs:', err);
-      toast.error('Failed to load job postings');
-    } finally {
-      setIsLoading(false);
-    }
+  const { data: postingsData, isLoading, isError, refetch } = useMyPostingsQuery(true);
+  const updateJobStatusMutation = useUpdateJobStatusMutation();
+  const closeJobMutation = useCloseJobMutation();
+
+  const {
+    data: applicantsData,
+    isLoading: isLoadingApplicants,
+  } = useJobApplicationsQuery(selectedJob?.id, isApplicantsModalOpen);
+
+  const postings = useMemo(
+    () => (Array.isArray(postingsData) ? postingsData : postingsData?.results || []),
+    [postingsData]
+  );
+
+  const jobApplicants = useMemo(
+    () => (Array.isArray(applicantsData) ? applicantsData : applicantsData?.results || []),
+    [applicantsData]
+  );
+
+  const handleStatusChange = (slug, newStatus) => {
+    updateJobStatusMutation.mutate({ slug, status: newStatus });
   };
 
-  useEffect(() => {
-    loadPostings();
-  }, []);
-
-  const handleStatusChange = async (slug, newStatus) => {
-    try {
-      await jobsApi.updateJobStatus(slug, newStatus);
-      toast.success(`Job status changed to ${newStatus}`);
-      loadPostings();
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to update status');
-    }
-  };
-
-  const handleDeleteJob = async (slug) => {
+  const handleDeleteJob = (slug) => {
     if (!window.confirm('Are you sure you want to close this job posting? Existing applications and history will be preserved.')) return;
-    try {
-      await jobsApi.deleteJob(slug);
-      toast.success('Job posting closed');
-      loadPostings();
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to close job posting');
-    }
+    closeJobMutation.mutate(slug);
   };
 
-  const handleViewApplicants = async (job) => {
+  const handleViewApplicants = (job) => {
     setSelectedJob(job);
     setIsApplicantsModalOpen(true);
-    setIsLoadingApplicants(true);
-    try {
-      const apps = await applicationsApi.getApplicationsByJob(job.id);
-      setJobApplicants(Array.isArray(apps) ? apps : (apps.results || []));
-    } catch (err) {
-      console.error('Failed to load applicants for job:', err);
-      toast.error('Failed to load applicants');
-    } finally {
-      setIsLoadingApplicants(false);
-    }
   };
 
   const filteredPostings = postings.filter((j) => {
@@ -143,10 +123,16 @@ export const EmployerJobs = () => {
 
       {/* Jobs List */}
       {isLoading ? (
-        <div className="space-y-4">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="h-32 bg-white rounded-2xl border border-sand-border skeleton" />
-          ))}
+        <ListRowSkeleton count={3} height="h-32" />
+      ) : isError ? (
+        <div className="bg-white rounded-3xl border border-rose-200 p-10 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+          <h3 className="font-display text-lg font-bold text-ink-charcoal">
+            Failed to load job postings
+          </h3>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
         </div>
       ) : filteredPostings.length === 0 ? (
         <div className="bg-white rounded-3xl border border-sand-border p-12 text-center space-y-4 shadow-wine-sm">
@@ -257,9 +243,7 @@ export const EmployerJobs = () => {
         maxWidth="max-w-3xl"
       >
         {isLoadingApplicants ? (
-          <div className="py-12 text-center text-sm text-ink-muted">
-            Loading candidate records...
-          </div>
+          <ModalListSkeleton count={3} />
         ) : jobApplicants.length === 0 ? (
           <div className="py-10 text-center space-y-2">
             <Users className="w-10 h-10 text-wine-burgundy/40 mx-auto" />
@@ -324,8 +308,11 @@ export const EmployerJobs = () => {
           isOpen={isReviewModalOpen}
           onClose={() => setIsReviewModalOpen(false)}
           applicationId={reviewApplicantId}
+          jobId={selectedJob?.id}
           onStatusUpdated={() => {
-            if (selectedJob) handleViewApplicants(selectedJob);
+            if (selectedJob) {
+              queryClient.invalidateQueries({ queryKey: applicationKeys.byJob(selectedJob.id) });
+            }
           }}
           onOpenScheduleInterview={(app) => {
             setInterviewApp(app);
@@ -341,7 +328,9 @@ export const EmployerJobs = () => {
           onClose={() => setIsScheduleModalOpen(false)}
           application={interviewApp}
           onSuccess={() => {
-            if (selectedJob) handleViewApplicants(selectedJob);
+            if (selectedJob) {
+              queryClient.invalidateQueries({ queryKey: applicationKeys.byJob(selectedJob.id) });
+            }
           }}
         />
       )}

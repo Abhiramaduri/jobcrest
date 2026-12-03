@@ -1,109 +1,105 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
-  Search,
   SlidersHorizontal,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles,
   ArrowUpDown,
   RotateCcw,
+  AlertCircle,
+  Share2,
 } from 'lucide-react';
-import jobsApi from '../api/jobsApi';
 import { useAuth } from '../context/AuthContext';
+import {
+  useJobsQuery,
+  useSavedJobsQuery,
+  useToggleSaveJobMutation,
+} from '../hooks/useJobs';
 import JobCard from '../components/jobs/JobCard';
 import JobFilterSidebar from '../components/jobs/JobFilterSidebar';
+import JobsPagination from '../components/jobs/JobsPagination';
 import Button from '../components/common/Button';
 import toast from 'react-hot-toast';
 
 export const Jobs = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { isAuthenticated, isJobSeeker } = useAuth();
-
-  const [jobs, setJobs] = useState([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [hasNext, setHasNext] = useState(false);
-  const [hasPrev, setHasPrev] = useState(false);
-  const [savedSlugs, setSavedSlugs] = useState(new Set());
-  const [isLoading, setIsLoading] = useState(true);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const pageSize = 20;
   const currentPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+
+  const filters = useMemo(
+    () => ({
+      search: searchParams.get('search') || '',
+      location: searchParams.get('location') || '',
+      category: searchParams.get('category') || '',
+      job_type: searchParams.get('job_type') || '',
+      skills: searchParams.get('skills') || '',
+      salary_min: searchParams.get('salary_min') || '',
+      is_remote: searchParams.get('is_remote') || '',
+      ordering: searchParams.get('ordering') || '-created_at',
+      page: currentPage,
+    }),
+    [searchParams, currentPage]
+  );
+
+  const {
+    data: jobsData,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useJobsQuery(filters);
+
+  const { data: savedData } = useSavedJobsQuery(Boolean(isAuthenticated && isJobSeeker));
+  const toggleSaveMutation = useToggleSaveJobMutation();
+
+  const { jobs, totalCount, hasNext, hasPrev } = useMemo(() => {
+    if (!jobsData) {
+      return { jobs: [], totalCount: 0, hasNext: false, hasPrev: false };
+    }
+    if (Array.isArray(jobsData)) {
+      return {
+        jobs: jobsData,
+        totalCount: jobsData.length,
+        hasNext: false,
+        hasPrev: false,
+      };
+    }
+    const results = jobsData.results || [];
+    return {
+      jobs: results,
+      totalCount: typeof jobsData.count === 'number' ? jobsData.count : results.length,
+      hasNext: Boolean(jobsData.next),
+      hasPrev: Boolean(jobsData.previous),
+    };
+  }, [jobsData]);
+
+  const savedSlugs = useMemo(() => {
+    const list = Array.isArray(savedData) ? savedData : savedData?.results || [];
+    return new Set(list.map((item) => item.job?.slug).filter(Boolean));
+  }, [savedData]);
+
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
-  // Parse filters from searchParams
-  const filters = {
-    search: searchParams.get('search') || '',
-    location: searchParams.get('location') || '',
-    category: searchParams.get('category') || '',
-    job_type: searchParams.get('job_type') || '',
-    skills: searchParams.get('skills') || '',
-    salary_min: searchParams.get('salary_min') || '',
-    is_remote: searchParams.get('is_remote') || '',
-    ordering: searchParams.get('ordering') || '-created_at',
-    page: currentPage,
-  };
-
-  // Fetch jobs whenever filters or page change
-  useEffect(() => {
-    const fetchJobs = async () => {
-      setIsLoading(true);
-      try {
-        const data = await jobsApi.getJobs(filters);
-        if (Array.isArray(data)) {
-          setJobs(data);
-          setTotalCount(data.length);
-          setHasNext(false);
-          setHasPrev(false);
+  const updateFilters = useCallback(
+    (newFilters) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(newFilters).forEach(([key, val]) => {
+        if (val === '' || val === null || val === undefined) {
+          next.delete(key);
         } else {
-          const results = data.results || [];
-          setJobs(results);
-          setTotalCount(typeof data.count === 'number' ? data.count : results.length);
-          setHasNext(Boolean(data.next));
-          setHasPrev(Boolean(data.previous));
+          next.set(key, val);
         }
-      } catch (err) {
-        console.error('Failed to load jobs:', err);
-        toast.error('Failed to load jobs');
-      } finally {
-        setIsLoading(false);
+      });
+      if (!Object.prototype.hasOwnProperty.call(newFilters, 'page')) {
+        next.delete('page');
       }
-    };
-    fetchJobs();
-  }, [searchParams]);
-
-  // If seeker is logged in, fetch saved jobs to show bookmark state
-  useEffect(() => {
-    if (isAuthenticated && isJobSeeker) {
-      jobsApi
-        .getSavedJobs()
-        .then((data) => {
-          const list = Array.isArray(data) ? data : (data.results || []);
-          const slugs = new Set(list.map((item) => item.job?.slug).filter(Boolean));
-          setSavedSlugs(slugs);
-        })
-        .catch(() => {});
-    }
-  }, [isAuthenticated, isJobSeeker]);
-
-  const updateFilters = (newFilters) => {
-    const next = new URLSearchParams(searchParams);
-    Object.entries(newFilters).forEach(([key, val]) => {
-      if (val === '' || val === null || val === undefined) {
-        next.delete(key);
-      } else {
-        next.set(key, val);
-      }
-    });
-    // Reset to first page whenever filters or ordering change
-    if (!Object.prototype.hasOwnProperty.call(newFilters, 'page')) {
-      next.delete('page');
-    }
-    setSearchParams(next);
-  };
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams]
+  );
 
   const handlePageChange = (targetPage) => {
     if (targetPage < 1 || targetPage > totalPages || targetPage === currentPage) return;
@@ -121,7 +117,12 @@ export const Jobs = () => {
     setSearchParams(new URLSearchParams());
   };
 
-  const handleToggleSave = async (job) => {
+  const handleShareSearch = () => {
+    navigator.clipboard.writeText(window.location.href);
+    toast.success('Search URL copied to clipboard!');
+  };
+
+  const handleToggleSave = (job) => {
     if (!isAuthenticated) {
       toast.error('Please sign in as a job seeker to bookmark jobs.');
       return;
@@ -130,29 +131,7 @@ export const Jobs = () => {
       toast.error('Only job seekers can bookmark opportunities.');
       return;
     }
-
-    const isSaved = savedSlugs.has(job.slug);
-    try {
-      if (isSaved) {
-        await jobsApi.unsaveJob(job.slug);
-        setSavedSlugs((prev) => {
-          const next = new Set(prev);
-          next.delete(job.slug);
-          return next;
-        });
-        toast.success('Removed from saved list');
-      } else {
-        await jobsApi.saveJob(job.slug);
-        setSavedSlugs((prev) => {
-          const next = new Set(prev);
-          next.add(job.slug);
-          return next;
-        });
-        toast.success('Job saved successfully');
-      }
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to update saved job');
-    }
+    toggleSaveMutation.mutate({ job, isSaved: savedSlugs.has(job.slug) });
   };
 
   return (
@@ -168,9 +147,7 @@ export const Jobs = () => {
           </p>
         </div>
 
-        {/* Sort & Mobile Filter Toggle */}
-        <div className="flex items-center gap-3">
-          {/* Mobile Filter Button */}
+        <div className="flex items-center gap-2.5 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -181,7 +158,16 @@ export const Jobs = () => {
             Filters
           </Button>
 
-          {/* Ordering Dropdown */}
+          <button
+            type="button"
+            onClick={handleShareSearch}
+            className="flex items-center gap-1.5 bg-white border border-sand-border rounded-xl px-3 py-2 text-xs font-semibold text-ink-charcoal hover:text-wine-deep hover:border-wine-burgundy transition-colors shadow-xs"
+            title="Copy shareable link with active filters & page"
+          >
+            <Share2 className="w-3.5 h-3.5 text-wine-burgundy" />
+            <span className="hidden sm:inline">Share Search</span>
+          </button>
+
           <div className="flex items-center gap-2 bg-white border border-sand-border rounded-xl px-3 py-2 text-xs text-ink-charcoal shadow-xs">
             <ArrowUpDown className="w-3.5 h-3.5 text-wine-burgundy" />
             <span className="text-ink-subtle hidden sm:inline">Sort by:</span>
@@ -200,7 +186,6 @@ export const Jobs = () => {
 
       {/* Main Grid: Filters Sidebar + Job Listings */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-        {/* Left Filter Sidebar */}
         <aside className={`lg:block ${mobileFilterOpen ? 'block' : 'hidden'}`}>
           <div className="sticky top-28">
             <JobFilterSidebar
@@ -211,7 +196,6 @@ export const Jobs = () => {
           </div>
         </aside>
 
-        {/* Right Job Cards Column */}
         <div className="lg:col-span-3 space-y-5">
           {isLoading ? (
             <div className="space-y-4">
@@ -221,6 +205,19 @@ export const Jobs = () => {
                   className="h-44 bg-white rounded-2xl border border-sand-border p-6 skeleton"
                 />
               ))}
+            </div>
+          ) : isError ? (
+            <div className="bg-white rounded-2xl border border-rose-200 p-10 text-center space-y-3">
+              <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+              <h3 className="font-display text-lg font-bold text-ink-charcoal">
+                Unable to load opportunities
+              </h3>
+              <p className="text-xs text-ink-muted">
+                {error?.response?.data?.detail || 'A network error occurred while fetching jobs.'}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => refetch()}>
+                Try Again
+              </Button>
             </div>
           ) : jobs.length === 0 ? (
             <div className="bg-white rounded-2xl border border-sand-border p-12 text-center space-y-4">
@@ -241,7 +238,7 @@ export const Jobs = () => {
               </Button>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className={`space-y-4 transition-opacity ${isFetching ? 'opacity-80' : 'opacity-100'}`}>
               {jobs.map((job) => (
                 <JobCard
                   key={job.id || job.slug}
@@ -251,78 +248,15 @@ export const Jobs = () => {
                 />
               ))}
 
-              {/* Pagination Controls */}
-              {totalPages > 1 && (
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-sand-border">
-                  <p className="text-xs text-ink-muted">
-                    Showing{' '}
-                    <span className="font-semibold text-ink-charcoal">
-                      {(currentPage - 1) * pageSize + 1}
-                    </span>
-                    –
-                    <span className="font-semibold text-ink-charcoal">
-                      {Math.min(currentPage * pageSize, totalCount)}
-                    </span>{' '}
-                    of <span className="font-semibold text-ink-charcoal">{totalCount}</span> jobs
-                  </p>
-
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      icon={ChevronLeft}
-                      onClick={() => handlePageChange(currentPage - 1)}
-                      disabled={!hasPrev && currentPage <= 1}
-                    >
-                      Prev
-                    </Button>
-
-                    {Array.from({ length: totalPages }, (_, i) => i + 1)
-                      .filter(
-                        (p) =>
-                          p === 1 ||
-                          p === totalPages ||
-                          Math.abs(p - currentPage) <= 1
-                      )
-                      .reduce((acc, p, idx, arr) => {
-                        if (idx > 0 && p - arr[idx - 1] > 1) {
-                          acc.push('ellipsis-' + p);
-                        }
-                        acc.push(p);
-                        return acc;
-                      }, [])
-                      .map((item) =>
-                        typeof item === 'string' ? (
-                          <span key={item} className="px-2 text-xs text-ink-subtle">
-                            …
-                          </span>
-                        ) : (
-                          <button
-                            key={item}
-                            type="button"
-                            onClick={() => handlePageChange(item)}
-                            className={`min-w-[34px] h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
-                              item === currentPage
-                                ? 'bg-wine-deep text-white shadow-wine-sm'
-                                : 'bg-white border border-sand-border text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep'
-                            }`}
-                          >
-                            {item}
-                          </button>
-                        )
-                      )}
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handlePageChange(currentPage + 1)}
-                      disabled={!hasNext && currentPage >= totalPages}
-                    >
-                      Next <ChevronRight className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <JobsPagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                hasPrev={hasPrev}
+                hasNext={hasNext}
+                onPageChange={handlePageChange}
+              />
             </div>
           )}
         </div>

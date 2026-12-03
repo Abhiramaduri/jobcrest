@@ -3,16 +3,26 @@ import uuid
 import mimetypes
 from django.shortcuts import render
 from django.http import FileResponse
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.core.signing import BadSignature, SignatureExpired
 from rest_framework.decorators import api_view, permission_classes, parser_classes, throttle_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from .auth_cookies import (
+    clear_refresh_cookie,
+    get_refresh_token_from_request,
+    set_refresh_cookie,
+)
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from django.core.mail import send_mail
@@ -37,18 +47,24 @@ from .tasks import parse_resume_skills_task
 from rest_framework import status
 
 from .serializers import (
-    RegisterSerializer, UserSerilizer, JobSeekerProfileSerializer,
+    RegisterSerializer, UserSerializer, JobSeekerProfileSerializer,
     SkillSerializer, JobSeekerSkillSerializer, EducationSerializer, ExperienceSerializer
 )
-from .permissions import isJobSeeker, IsPlatformAdmin
+from .permissions import IsCandidateProfileViewer, IsJobSeeker, IsPlatformAdmin
 
 
 # ─────────────────────────────────────────────────────────
 # EMAIL HELPER
 # ─────────────────────────────────────────────────────────
 
-def send_otp_email(email, otp_code, purpose):
-    send_otp_email_message(email=email, otp_code=otp_code, purpose=purpose, fail_silently=False)
+def send_otp_email(email, otp_code, purpose, reset_url=None):
+    send_otp_email_message(
+        email=email,
+        otp_code=otp_code,
+        purpose=purpose,
+        fail_silently=False,
+        reset_url=reset_url,
+    )
 
 
 # ─────────────────────────────────────────────────────────
@@ -118,11 +134,11 @@ def register_view(request):
     send_welcome_email_task.delay(user.pk)
 
     refresh = RefreshToken.for_user(user)
-    return Response({
-        "user": UserSerilizer(user).data,
-        "refresh": str(refresh),
+    response = Response({
+        "user": UserSerializer(user).data,
         "access": str(refresh.access_token),
     }, status=status.HTTP_201_CREATED)
+    return set_refresh_cookie(response, str(refresh))
 
 
 # ─────────────────────────────────────────────────────────
@@ -230,11 +246,44 @@ def login_view(request):
     clear_failed_attempts(username, client_ip)
 
     refresh = RefreshToken.for_user(user)
-    return Response({
-        "user": UserSerilizer(user).data,
-        "refresh": str(refresh),
+    response = Response({
+        "user": UserSerializer(user).data,
         "access": str(refresh.access_token),
     })
+    return set_refresh_cookie(response, str(refresh))
+
+
+# ─────────────────────────────────────────────────────────
+# REFRESH ACCESS TOKEN (FROM HTTPONLY COOKIE)
+# ─────────────────────────────────────────────────────────
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def cookie_token_refresh_view(request):
+    """Refreshes the short-lived access token using the httpOnly refresh cookie."""
+    refresh_token = get_refresh_token_from_request(request)
+    if not refresh_token or not isinstance(refresh_token, str):
+        response = Response(
+            {"detail": "Refresh token missing."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+        return clear_refresh_cookie(response)
+
+    serializer = TokenRefreshSerializer(data={"refresh": refresh_token})
+    try:
+        serializer.is_valid(raise_exception=True)
+    except (TokenError, InvalidToken):
+        response = Response(
+            {"detail": "Invalid or expired refresh token."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+        return clear_refresh_cookie(response)
+
+    data = serializer.validated_data
+    response = Response({"access": data["access"]}, status=status.HTTP_200_OK)
+    if "refresh" in data:
+        set_refresh_cookie(response, data["refresh"])
+    return response
 
 
 # ─────────────────────────────────────────────────────────
@@ -244,18 +293,21 @@ def login_view(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def logout_view(request):
-    refresh_token = request.data.get("refresh")
+    refresh_token = get_refresh_token_from_request(request)
     if not refresh_token or not isinstance(refresh_token, str):
-        return Response(
+        response = Response(
             {"detail": "A valid refresh token is required."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+        return clear_refresh_cookie(response)
     try:
         token = RefreshToken(refresh_token)
         token.blacklist()
-        return Response({"detail": "Logged out successfully"}, status=status.HTTP_205_RESET_CONTENT)
+        response = Response({"detail": "Logged out successfully"}, status=status.HTTP_205_RESET_CONTENT)
+        return clear_refresh_cookie(response)
     except TokenError:
-        return Response({"detail": "Invalid or expired token."}, status=status.HTTP_400_BAD_REQUEST)
+        response = Response({"detail": "Invalid or expired token."}, status=status.HTTP_400_BAD_REQUEST)
+        return clear_refresh_cookie(response)
 
 
 # ─────────────────────────────────────────────────────────
@@ -265,7 +317,7 @@ def logout_view(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def me_view(request):
-    return Response(UserSerilizer(request.user).data)
+    return Response(UserSerializer(request.user).data)
 
 
 # ─────────────────────────────────────────────────────────
@@ -284,12 +336,16 @@ def password_reset_request_view(request):
     user = User.objects.filter(email=email).first()
     if user:
         otp_obj = OTPVerification.generate_otp(email=email, purpose='password_reset')
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        frontend_url = getattr(django_settings, 'FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+        reset_url = f"{frontend_url}/reset-password?uid={uid}&token={token}"
         try:
-            send_otp_email(email, otp_obj.otp, purpose='password_reset')
+            send_otp_email(email, otp_obj.otp, purpose='password_reset', reset_url=reset_url)
         except Exception as e:
             return Response({'detail': f'Failed to send email: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    return Response({'detail': 'If an account with that email exists, an OTP has been sent.'}, status=status.HTTP_200_OK)
+    return Response({'detail': 'If an account with that email exists, a reset code and link have been sent.'}, status=status.HTTP_200_OK)
 
 
 # ─────────────────────────────────────────────────────────
@@ -320,24 +376,72 @@ def password_reset_verify_otp_view(request):
     return Response({'detail': 'OTP verified. You may now reset your password.'}, status=status.HTTP_200_OK)
 
 
+def _resolve_uid_token_user(uid, token):
+    """Validates uidb64 + Django password-reset token and returns the matching User or None."""
+    if not uid or not token:
+        return None
+    try:
+        user_id = force_str(urlsafe_base64_decode(uid))
+        user = User.objects.filter(pk=user_id).first()
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if user and default_token_generator.check_token(user, token):
+        return user
+    return None
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@throttle_classes([OTPRateThrottle])
+def password_reset_validate_token_view(request):
+    """Validates a uid/token pair from a password reset email link."""
+    uid = request.query_params.get('uid', '').strip()
+    token = request.query_params.get('token', '').strip()
+    user = _resolve_uid_token_user(uid, token)
+    if not user:
+        return Response({'valid': False, 'detail': 'Invalid or expired password reset link.'}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'valid': True, 'username': user.username}, status=status.HTTP_200_OK)
+
+
 # ─────────────────────────────────────────────────────────
-# FORGOT PASSWORD — STEP 3: SET NEW PASSWORD
+# FORGOT PASSWORD — STEP 3: SET NEW PASSWORD (UID/TOKEN OR OTP)
 # ─────────────────────────────────────────────────────────
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @throttle_classes([PasswordResetRateThrottle])
 def password_reset_confirm_view(request):
+    uid = request.data.get('uid', '').strip()
+    token = request.data.get('token', '').strip()
     email = request.data.get('email', '').strip()
     otp_code = request.data.get('otp', '').strip()
     new_password = request.data.get('new_password', '')
     confirm_password = request.data.get('confirm_password', '')
 
-    if not all([email, otp_code, new_password, confirm_password]):
-        return Response({'detail': 'All fields are required.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not new_password or not confirm_password:
+        return Response({'detail': 'New password and confirmation are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if new_password != confirm_password:
         return Response({'detail': 'Passwords do not match.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Path A: Email link with uid + token
+    if uid or token:
+        user = _resolve_uid_token_user(uid, token)
+        if not user:
+            return Response({'detail': 'Invalid or expired password reset link.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as e:
+            return Response({'detail': ' '.join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(new_password)
+        user.save()
+        return Response({'detail': 'Password reset successfully. You can now log in.'}, status=status.HTTP_200_OK)
+
+    # Path B: 6-digit OTP verification flow
+    if not all([email, otp_code]):
+        return Response({'detail': 'Either uid/token or email/otp are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
     otp_obj = OTPVerification.objects.filter(
         email=email, purpose='password_reset', is_used=False
@@ -350,14 +454,14 @@ def password_reset_confirm_view(request):
     if otp_obj.otp != otp_code:
         return Response({'detail': 'Incorrect OTP.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    try:
-        validate_password(new_password)
-    except DjangoValidationError as e:
-        return Response({'detail': ' '.join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
-
     user = User.objects.filter(email=email).first()
     if not user:
         return Response({'detail': 'No account found with this email.'}, status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        validate_password(new_password, user=user)
+    except DjangoValidationError as e:
+        return Response({'detail': ' '.join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
 
     user.set_password(new_password)
     user.save()
@@ -373,7 +477,7 @@ def password_reset_confirm_view(request):
 # ─────────────────────────────────────────────────────────
 
 @api_view(['GET', 'PUT', 'PATCH'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def jobseeker_profile_view(request):
     profile = get_object_or_404(JobSeekerProfile, user=request.user)
     if request.method == 'GET':
@@ -386,7 +490,7 @@ def jobseeker_profile_view(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 @parser_classes([MultiPartParser, FormParser])
 def jobseeker_resume_upload_view(request):
     profile = get_object_or_404(JobSeekerProfile, user=request.user)
@@ -418,61 +522,20 @@ def jobseeker_resume_upload_view(request):
 def public_jobseeker_profile_view(request, identifier):
     """
     Candidate Profile Access Endpoint.
-    
-    Security & Privacy Controls:
-    1. Lookups are handled via UUID (unguessable, preventing sequential ID enumeration / scraping).
-    2. Strict Authorization:
-       - The profile owner (candidate themselves)
-       - An employer who has received an application from this candidate
-       - Staff / superusers
-       All other users (including other candidates / arbitrary employers) are denied with HTTP 403.
+    Enforces object-level authorization via IsCandidateProfileViewer.
     """
-    profile = None
-    identifier_str = str(identifier).strip()
-
-    # Attempt lookup via UUID
-    try:
-        val = uuid.UUID(identifier_str)
-        profile = JobSeekerProfile.objects.filter(uuid=val).first()
-    except (ValueError, AttributeError):
-        pass
-
-    # Optional integer fallback for internal backward compatibility
-    if not profile and identifier_str.isdigit():
-        profile = JobSeekerProfile.objects.filter(id=int(identifier_str)).first()
-
-    if not profile:
-        return Response({'detail': 'Candidate profile not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    # 1. Staff / Superuser check
-    is_staff = request.user.is_staff or request.user.is_superuser
-
-    # 2. Owner check
-    is_owner = (profile.user == request.user)
-
-    # 3. Employer with application check
-    is_authorized_employer = False
-    if hasattr(request.user, 'employer_profile') or getattr(request.user, 'user_type', None) == 'employer':
-        employer_profile = getattr(request.user, 'employer_profile', None)
-        if employer_profile:
-            from applications.models import Application
-            from django.db.models import Q
-            is_authorized_employer = Application.objects.filter(
-                applicant=profile
-            ).filter(
-                Q(job__posted_by=employer_profile) |
-                Q(job__company=employer_profile.company)
-            ).exists()
-
-    if not (is_staff or is_owner or is_authorized_employer):
-        return Response(
-            {'detail': 'You do not have permission to view this candidate profile.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    profile = get_object_by_uuid_or_id(
+        JobSeekerProfile.objects.select_related('user').prefetch_related('skills__skill', 'education', 'experience'),
+        identifier,
+    )
+    perm = IsCandidateProfileViewer()
+    if not perm.has_object_permission(request, None, profile):
+        return Response({'detail': perm.message}, status=status.HTTP_403_FORBIDDEN)
 
     return Response(JobSeekerProfileSerializer(profile, context={'request': request}).data)
 
 
+@xframe_options_sameorigin
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def resume_download_view(request):
@@ -517,7 +580,7 @@ def resume_download_view(request):
 # ─────────────────────────────────────────────────────────
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def education_list_create_view(request):
     profile = get_object_or_404(JobSeekerProfile, user=request.user)
     if request.method == 'GET':
@@ -529,7 +592,7 @@ def education_list_create_view(request):
 
 
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def education_detail_view(request, pk):
     education = get_object_by_uuid_or_id(Education.objects.filter(jobseeker__user=request.user), pk)
     if request.method == 'GET':
@@ -549,7 +612,7 @@ def education_detail_view(request, pk):
 # ─────────────────────────────────────────────────────────
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def experience_list_create_view(request):
     profile = get_object_or_404(JobSeekerProfile, user=request.user)
     if request.method == 'GET':
@@ -561,7 +624,7 @@ def experience_list_create_view(request):
 
 
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def experience_detail_view(request, pk):
     experience = get_object_by_uuid_or_id(Experience.objects.filter(jobseeker__user=request.user), pk)
     if request.method == 'GET':
@@ -581,11 +644,16 @@ def experience_detail_view(request, pk):
 # ─────────────────────────────────────────────────────────
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def skill_list_create_view(request):
     profile = get_object_or_404(JobSeekerProfile, user=request.user)
     if request.method == 'GET':
-        return Response(JobSeekerSkillSerializer(JobSeekerSkill.objects.filter(jobseeker=profile), many=True).data)
+        return Response(
+            JobSeekerSkillSerializer(
+                JobSeekerSkill.objects.filter(jobseeker=profile).select_related('skill'),
+                many=True,
+            ).data
+        )
     serializer = JobSeekerSkillSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     serializer.save(jobseeker=profile)
@@ -593,7 +661,7 @@ def skill_list_create_view(request):
 
 
 @api_view(['DELETE'])
-@permission_classes([IsAuthenticated, isJobSeeker])
+@permission_classes([IsAuthenticated, IsJobSeeker])
 def skill_delete_view(request, pk):
     skill = get_object_by_uuid_or_id(JobSeekerSkill.objects.filter(jobseeker__user=request.user), pk)
     skill.delete()
@@ -664,9 +732,9 @@ def admin_users_list_view(request):
         paginator = paginator_class()
         page = paginator.paginate_queryset(queryset, request)
         if page is not None:
-            return paginator.get_paginated_response(UserSerilizer(page, many=True).data)
+            return paginator.get_paginated_response(UserSerializer(page, many=True).data)
 
-    return Response(UserSerilizer(queryset, many=True).data)
+    return Response(UserSerializer(queryset, many=True).data)
 
 
 @api_view(['POST'])
@@ -679,7 +747,7 @@ def admin_ban_user_view(request, pk):
 
     reason = request.data.get('reason', '').strip()
     target_user.ban(admin_user=request.user, reason=reason)
-    return Response(UserSerilizer(target_user).data, status=status.HTTP_200_OK)
+    return Response(UserSerializer(target_user).data, status=status.HTTP_200_OK)
 
 
 @api_view(['POST'])
@@ -688,6 +756,6 @@ def admin_unban_user_view(request, pk):
     """Admin-only: unban a user and restore account access."""
     target_user = get_object_by_uuid_or_id(User, pk)
     target_user.unban()
-    return Response(UserSerilizer(target_user).data, status=status.HTTP_200_OK)
+    return Response(UserSerializer(target_user).data, status=status.HTTP_200_OK)
 
 

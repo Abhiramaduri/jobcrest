@@ -544,3 +544,61 @@ class ContentReportingAndAnalyticsTests(TestCase):
         self.assertEqual(res_html.status_code, status.HTTP_200_OK)
         self.assertIn(b"Platform Analytics", res_html.content)
 
+
+class APIStructureDocsAndErrorEnvelopeTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_versioned_api_v1_and_openapi_docs(self):
+        """Canonical /api/v1/ endpoints, OpenAPI schema, and Swagger UI respond 200 OK."""
+        res_v1 = self.client.get("/api/v1/jobs/")
+        self.assertEqual(res_v1.status_code, status.HTTP_200_OK)
+        self.assertIn("results", res_v1.data)
+
+        res_schema = self.client.get("/api/schema/")
+        self.assertEqual(res_schema.status_code, status.HTTP_200_OK)
+        self.assertIn(b"JobCrest API", res_schema.content)
+        self.assertIn(b"/api/v1/jobs/", res_schema.content)
+
+        res_docs = self.client.get("/api/docs/")
+        self.assertEqual(res_docs.status_code, status.HTTP_200_OK)
+        self.assertIn(b"swagger-ui", res_docs.content.lower())
+
+    def test_consistent_error_envelope_format(self):
+        """DRF/HTTP errors return uniform {success: False, detail, error: {code, status_code, message, details}}."""
+        res_404 = self.client.get("/api/v1/jobs/non-existent-slug-9999/")
+        self.assertEqual(res_404.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertFalse(res_404.data["success"])
+        self.assertIn("detail", res_404.data)
+        self.assertEqual(res_404.data["error"]["status_code"], 404)
+        self.assertIn("code", res_404.data["error"])
+
+        res_401 = self.client.post("/api/v1/jobs/", {"title": "Unauthorized"})
+        self.assertEqual(res_401.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(res_401.data["success"])
+        self.assertEqual(res_401.data["error"]["status_code"], 401)
+
+    def test_job_search_works_on_active_backend(self):
+        """Search query filters jobs across title, description, and requirements."""
+        emp = User.objects.create_user(
+            username="search_emp", email="search_emp@example.com", password="StrongPassword123!", user_type="employer"
+        )
+        comp = Company.objects.create(name="SearchCorp", slug="searchcorp", created_by=emp, is_verified=True)
+        prof = EmployerProfile.objects.create(user=emp, company=comp)
+        Job.objects.create(
+            title="Kubernetes Architect",
+            slug="k8s-arch",
+            company=comp,
+            posted_by=prof,
+            description="Design distributed systems on AWS.",
+            responsibilities="Lead infra",
+            requirements="Helm and Terraform experience",
+            job_type="full-time",
+            status="published",
+        )
+        res = self.client.get("/api/v1/jobs/?search=Terraform")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["count"], 1)
+        self.assertEqual(res.data["results"][0]["slug"], "k8s-arch")
+
+

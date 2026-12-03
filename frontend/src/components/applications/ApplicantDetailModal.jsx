@@ -1,55 +1,53 @@
 import React, { useState, useEffect } from 'react';
 import {
   FileText,
-  Calendar,
-  Clock,
-  CheckCircle2,
   Download,
-  Send,
-  User,
   History,
   Video,
+  Eye,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
+import ResumePreviewModal from '../common/ResumePreviewModal';
 import { StatusBadge } from '../common/Badge';
-import applicationsApi from '../../api/applicationsApi';
+import {
+  useApplicationDetailQuery,
+  useApplicationHistoryQuery,
+  useUpdateApplicationStatusMutation,
+} from '../../hooks/useApplications';
 import toast from 'react-hot-toast';
 
 export const ApplicantDetailModal = ({
   isOpen,
   onClose,
   applicationId,
+  jobId,
   onStatusUpdated,
   onOpenScheduleInterview,
 }) => {
-  const [application, setApplication] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [newStatus, setNewStatus] = useState('');
   const [notes, setNotes] = useState('');
-  const [isUpdating, setIsUpdating] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+
+  const { data: application, isLoading } = useApplicationDetailQuery(
+    applicationId,
+    Boolean(isOpen && applicationId)
+  );
+  const { data: history = [] } = useApplicationHistoryQuery(
+    applicationId,
+    Boolean(isOpen && applicationId)
+  );
+
+  const updateStatusMutation = useUpdateApplicationStatusMutation({
+    applicationId,
+    jobId,
+  });
 
   useEffect(() => {
-    if (isOpen && applicationId) {
-      setIsLoading(true);
-      Promise.all([
-        applicationsApi.getApplicationDetail(applicationId),
-        applicationsApi.getApplicationHistory(applicationId).catch(() => []),
-      ])
-        .then(([appData, histData]) => {
-          setApplication(appData);
-          setNewStatus(appData.status);
-          setHistory(histData);
-        })
-        .catch((err) => {
-          toast.error('Failed to load application details');
-        })
-        .finally(() => {
-          setIsLoading(false);
-        });
+    if (application?.status) {
+      setNewStatus(application.status);
     }
-  }, [isOpen, applicationId]);
+  }, [application?.status]);
 
   const handleStatusChange = async (e) => {
     e.preventDefault();
@@ -58,28 +56,16 @@ export const ApplicantDetailModal = ({
       return;
     }
 
-    setIsUpdating(true);
     try {
-      const updated = await applicationsApi.updateApplicationStatus(
-        applicationId,
-        newStatus,
-        notes
-      );
-      setApplication(updated);
-      toast.success(`Candidate status updated to ${newStatus}`);
+      await updateStatusMutation.mutateAsync({
+        appId: applicationId,
+        status: newStatus,
+        notes,
+      });
       setNotes('');
-      // Refresh history
-      const histData = await applicationsApi.getApplicationHistory(applicationId);
-      setHistory(histData);
       if (onStatusUpdated) onStatusUpdated();
-    } catch (err) {
-      const msg =
-        err?.response?.data?.status?.[0] ||
-        err?.response?.data?.detail ||
-        'Failed to update status';
-      toast.error(msg);
-    } finally {
-      setIsUpdating(false);
+    } catch {
+      // Handled with rollback & toast in mutation hook
     }
   };
 
@@ -94,8 +80,10 @@ export const ApplicantDetailModal = ({
       maxWidth="max-w-2xl"
     >
       {isLoading ? (
-        <div className="py-12 text-center text-sm text-ink-muted">
-          Loading candidate portfolio...
+        <div className="space-y-4 py-2">
+          <div className="h-16 rounded-xl bg-sand-canvas/60 skeleton" />
+          <div className="h-14 rounded-xl bg-sand-canvas/60 skeleton" />
+          <div className="h-28 rounded-xl bg-sand-canvas/60 skeleton" />
         </div>
       ) : application ? (
         <div className="space-y-6">
@@ -129,21 +117,31 @@ export const ApplicantDetailModal = ({
               Submitted Resume
             </h4>
             {application.resume ? (
-              <div className="flex items-center justify-between p-3.5 bg-white border border-sand-border rounded-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-white border border-sand-border rounded-xl">
                 <div className="flex items-center gap-2.5">
                   <FileText className="w-5 h-5 text-wine-deep" />
                   <span className="text-xs font-semibold text-ink-charcoal">
                     Candidate Resume (PDF)
                   </span>
                 </div>
-                <a
-                  href={application.resume}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sand-border text-xs font-semibold text-wine-deep hover:bg-wine-tint transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" /> Download / View PDF
-                </a>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPreviewOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-wine-deep text-white text-xs font-semibold hover:bg-wine-burgundy transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> Preview
+                  </button>
+                  <a
+                    href={application.resume}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sand-border text-xs font-semibold text-wine-deep hover:bg-wine-tint transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download
+                  </a>
+                </div>
               </div>
             ) : (
               <p className="text-xs text-ink-subtle italic">No separate resume PDF uploaded.</p>
@@ -234,7 +232,7 @@ export const ApplicantDetailModal = ({
                   type="submit"
                   variant="primary"
                   size="sm"
-                  isLoading={isUpdating}
+                  isLoading={updateStatusMutation.isPending}
                   disabled={newStatus === application.status}
                 >
                   Update Status
@@ -274,6 +272,13 @@ export const ApplicantDetailModal = ({
           </div>
         </div>
       ) : null}
+
+      <ResumePreviewModal
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        resumeUrl={application?.resume}
+        candidateName={application?.candidate_name || 'Candidate'}
+      />
     </Modal>
   );
 };

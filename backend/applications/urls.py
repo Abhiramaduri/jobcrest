@@ -9,7 +9,6 @@ urlpatterns = [
     path('applications/my-applications/', views.my_application_view, name='my-applications-plural'),
     path('applications/job/<str:job_id>/', views.applications_by_job_view, name='application-by-job'),
     path('applications/<str:pk>/', views.application_detail_view, name='application-detail'),
-    path('aplications/<str:pk>/', views.application_detail_view, name='application-detail-typo-compat'),
     path('applications/<str:pk>/status/', views.application_status_update_view, name='application-status-update'),
     path('applications/<str:pk>/history/', views.application_history_view, name='application-history'),
     path('interviews/', views.interview_create_view, name='interview-create'),

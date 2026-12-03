@@ -106,8 +106,8 @@ export const ForgotPassword = () => {
   };
 
   const stepTitles = {
-    [STEP.EMAIL]: { title: 'Reset Password', sub: 'Enter your registered email to receive an OTP' },
-    [STEP.OTP]: { title: 'Enter OTP', sub: `We sent a 6-digit code to ${email}` },
+    [STEP.EMAIL]: { title: 'Reset Password', sub: 'Enter your registered email to receive a reset link and 6-digit OTP' },
+    [STEP.OTP]: { title: 'Check Your Email', sub: `We sent a 6-digit code and direct reset link to ${email}` },
     [STEP.NEW_PASSWORD]: { title: 'New Password', sub: 'Choose a strong new password for your account' },
     [STEP.DONE]: { title: 'Password Reset!', sub: 'Your password has been updated successfully' },
   };

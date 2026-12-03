@@ -30,9 +30,8 @@ export const authApi = {
     return response.data;
   },
 
-  logout: async (refreshToken) => {
-    if (!refreshToken) return null;
-    const response = await axiosInstance.post('/auth/logout/', { refresh: refreshToken });
+  logout: async () => {
+    const response = await axiosInstance.post('/auth/logout/', {});
     return response.data;
   },
 
@@ -52,10 +51,15 @@ export const authApi = {
     return response.data;
   },
 
-  passwordResetConfirm: async ({ email, otp, new_password, confirm_password }) => {
-    const response = await axiosInstance.post('/auth/password-reset-confirm/', {
-      email, otp, new_password, confirm_password,
+  validatePasswordResetToken: async ({ uid, token }) => {
+    const response = await axiosInstance.get('/auth/password-reset/validate/', {
+      params: { uid, token },
     });
+    return response.data;
+  },
+
+  passwordResetConfirm: async (payload) => {
+    const response = await axiosInstance.post('/auth/password-reset-confirm/', payload);
     return response.data;
   },
 };

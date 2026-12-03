@@ -1,0 +1,5 @@
+-r base.txt
+
+# Production WSGI server and PostgreSQL driver
+gunicorn==27.0.1
+psycopg2-binary==2.9.13

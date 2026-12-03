@@ -1,101 +1,32 @@
-from django.shortcuts import render
-from rest_framework.decorators import api_view,permission_classes
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import IsAuthenticated,AllowAny
-from rest_framework.filters import SearchFilter,OrderingFilter
-from rest_framework.settings import api_settings
-from django_filters.rest_framework import DjangoFilterBackend
 from django.core.cache import cache
-from django.shortcuts import get_object_or_404
+from django.db import connection
 from django.db.models import F, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from .models import JobCategory, Job, SavedJob, ContentReport
-from .filters import JobFilter
-from .serializers import (
-    JobCategorySerializer, JobListSerializer, JobDetailSerializer,
-    JobWriterSerializer, SavedJobSerializer, ContentReportSerializer,
-    ContentReportCreateSerializer
-)
-from accounts.models import Skill, JobSeekerProfile
-from accounts.permissions import IsEmployer, isJobSeeker, IsPlatformAdmin
-from accounts.throttles import get_client_ip
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import generics, status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.filters import OrderingFilter
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
 from accounts.lookup import get_object_by_uuid_or_id
-from companies.models import Company, EmployerProfile
+from accounts.models import JobSeekerProfile, Skill
+from accounts.permissions import IsEmployer, IsJobOwner, IsJobSeeker, IsPlatformAdmin
 from accounts.serializers import SkillSerializer
-
-#-----------------------------------Categories & Skills(reference data) ------------------------------------------------
-
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def job_category_list_view(request):
-    categories=JobCategory.objects.all()
-    return Response(JobCategorySerializer(categories,many=True).data)
-
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def job_skills_list_view(request):
-    skills = Skill.objects.all()
-    return Response(SkillSerializer(skills, many=True).data)
-
-#--------------------------------------- Job List / Create -------------------------------------------------------------
-
-class _JobOrderingConfig:
-    """Strict whitelist for job listing ordering via DRF OrderingFilter."""
-    ordering_fields = ('created_at', 'salary_min', 'salary_max', 'title', 'views_count')
-    ordering = ('-created_at',)
-
-
-@api_view(['GET','POST'])
-@permission_classes([AllowAny])
-def job_list_create_view(request):
-    if request.method=='GET':
-        queryset=Job.objects.filter(status='published').select_related('company','category')
-        job_filter=JobFilter(request.GET,queryset=queryset)
-        queryset=job_filter.qs
-        search_term=request.GET.get('search')
-
-        if search_term:
-            queryset=queryset.filter(Q(title__icontains=search_term)|Q(description__icontains=search_term))
-
-        queryset = OrderingFilter().filter_queryset(request, queryset, _JobOrderingConfig)
-
-        paginator_class = api_settings.DEFAULT_PAGINATION_CLASS
-        if paginator_class is not None:
-            paginator = paginator_class()
-            page = paginator.paginate_queryset(queryset, request)
-            if page is not None:
-                serializer = JobListSerializer(page, many=True)
-                return paginator.get_paginated_response(serializer.data)
-
-        return Response(JobListSerializer(queryset,many=True).data)
-    
-    if not request.user.is_authenticated:
-        return Response({
-            "detail": "Authentication required."
-        }, status=status.HTTP_401_UNAUTHORIZED)
-        
-    if request.user.user_type != 'employer':
-        return Response({
-            "detail": "Only can post Job."
-        }, status=status.HTTP_403_FORBIDDEN)
-    
-    employer_profile=get_object_or_404(EmployerProfile,user=request.user)
-    serializer=JobWriterSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-
-    requested_status = serializer.validated_data.get('status', 'draft')
-    if requested_status == 'published' and not employer_profile.company.is_verified:
-        return Response(
-            {
-                "detail": "Your company is pending verification by JobCrest administrators before jobs can be published. You may save drafts in the meantime."
-            },
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
-    job=serializer.save(posted_by=employer_profile,company=employer_profile.company)
-
-    return Response(JobDetailSerializer(job).data,status=status.HTTP_201_CREATED)
+from accounts.throttles import get_client_ip
+from companies.models import Company, EmployerProfile
+from .filters import JobFilter
+from .models import ContentReport, Job, JobCategory, SavedJob
+from .serializers import (
+    ContentReportCreateSerializer,
+    ContentReportSerializer,
+    JobCategorySerializer,
+    JobDetailSerializer,
+    JobListSerializer,
+    JobWriterSerializer,
+    SavedJobSerializer,
+)
 
 BOT_USER_AGENT_KEYWORDS = (
     'bot', 'crawler', 'spider', 'slurp', 'scrapy', 'headlesschrome',
@@ -120,25 +51,151 @@ def _should_count_job_view(request, job):
     return cache.add(dedupe_key, True, timeout=VIEW_DEDUPE_TTL_SECONDS)
 
 
-@api_view(['GET','PUT','PATCH','DELETE'])
-@permission_classes([AllowAny])
-def job_detail_view(request,slug):
-    job=get_object_or_404(Job,slug=slug)
+def apply_job_search(queryset, search_term, has_explicit_ordering=False):
+    """
+    Applies full-text search on PostgreSQL (using SearchVector + SearchQuery + SearchRank
+    backed by the GIN index) and falls back to icontains matching on SQLite.
+    """
+    if not search_term:
+        return queryset
 
-    if request.method=='GET':
+    if connection.vendor == 'postgresql':
+        from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+
+        vector = (
+            SearchVector('title', weight='A', config='english')
+            + SearchVector('description', weight='B', config='english')
+            + SearchVector('requirements', weight='C', config='english')
+        )
+        query = SearchQuery(search_term, config='english', search_type='websearch')
+        qs = queryset.annotate(search=vector, rank=SearchRank(vector, query)).filter(
+            Q(search=query) | Q(title__icontains=search_term)
+        )
+        if not has_explicit_ordering:
+            qs = qs.order_by('-rank', '-created_at')
+        return qs
+
+    return queryset.filter(
+        Q(title__icontains=search_term)
+        | Q(description__icontains=search_term)
+        | Q(requirements__icontains=search_term)
+    )
+
+
+class JobCategoryListView(generics.ListAPIView):
+    """Lists all available job categories."""
+
+    permission_classes = [AllowAny]
+    serializer_class = JobCategorySerializer
+    queryset = JobCategory.objects.all()
+    pagination_class = None
+
+
+class JobSkillsListView(generics.ListAPIView):
+    """Lists all canonical skill tags."""
+
+    permission_classes = [AllowAny]
+    serializer_class = SkillSerializer
+    queryset = Skill.objects.all()
+    pagination_class = None
+
+
+class JobListCreateView(generics.ListCreateAPIView):
+    """Lists published jobs with filtering, full-text search, ordering, and pagination; creates jobs for employers."""
+
+    filter_backends = [DjangoFilterBackend, OrderingFilter]
+    filterset_class = JobFilter
+    ordering_fields = ('created_at', 'salary_min', 'salary_max', 'title', 'views_count')
+    ordering = ('-created_at',)
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), IsEmployer()]
+        return [AllowAny()]
+
+    def get_serializer_class(self):
+        if self.request.method == 'POST':
+            return JobWriterSerializer
+        return JobListSerializer
+
+    def get_queryset(self):
+        queryset = Job.objects.filter(status='published').select_related('company', 'category')
+        search_term = (self.request.GET.get('search') or '').strip()
+        if search_term:
+            has_explicit_ordering = bool(self.request.GET.get('ordering'))
+            queryset = apply_job_search(queryset, search_term, has_explicit_ordering=has_explicit_ordering)
+        return queryset
+
+    def filter_queryset(self, queryset):
+        # Preserve search-rank ordering when PostgreSQL full-text search runs without ?ordering=
+        search_term = (self.request.GET.get('search') or '').strip()
+        explicit_ordering = bool(self.request.GET.get('ordering'))
+        for backend in list(self.filter_backends):
+            if backend is OrderingFilter and search_term and not explicit_ordering and connection.vendor == 'postgresql':
+                continue
+            queryset = backend().filter_queryset(self.request, queryset, self)
+        return queryset
+
+    def create(self, request, *args, **kwargs):
+        employer_profile = get_object_or_404(EmployerProfile, user=request.user)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        requested_status = serializer.validated_data.get('status', 'draft')
+        if requested_status == 'published' and not employer_profile.company.is_verified:
+            return Response(
+                {
+                    "detail": "Your company is pending verification by JobCrest administrators before jobs can be published. You may save drafts in the meantime."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        job = serializer.save(posted_by=employer_profile, company=employer_profile.company)
+        return Response(JobDetailSerializer(job).data, status=status.HTTP_201_CREATED)
+
+
+class JobDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Retrieves job detail (with atomic bot-safe view tracking) or updates/soft-closes an owned job."""
+
+    lookup_field = 'slug'
+    queryset = Job.objects.select_related('company', 'category', 'posted_by__user').prefetch_related('skill_required')
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated(), IsJobOwner()]
+
+    def get_serializer_class(self):
+        if self.request.method in ('PUT', 'PATCH'):
+            return JobWriterSerializer
+        return JobDetailSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        job = self.get_object()
         if _should_count_job_view(request, job):
             Job.objects.filter(pk=job.pk).update(views_count=F('views_count') + 1)
             job.refresh_from_db(fields=['views_count'])
         return Response(JobDetailSerializer(job).data)
-    if not request.user.is_authenticated:
-        return Response({
-            "detail":"Authentication required."
-        },status=status.HTTP_401_UNAUTHORIZED)
-    if not job.posted_by or job.posted_by.user != request.user:
-        return Response({
-            "detail":"You do not have permission to modify this job."
-        },status=status.HTTP_403_FORBIDDEN)
-    if request.method=='DELETE':
+
+    def update(self, request, *args, **kwargs):
+        job = self.get_object()
+        partial = kwargs.pop('partial', request.method == 'PATCH')
+        serializer = self.get_serializer(job, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+
+        if serializer.validated_data.get('status') == 'published' and not job.company.is_verified:
+            return Response(
+                {
+                    "detail": "Your company is pending verification by JobCrest administrators before jobs can be published. You may save drafts in the meantime."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer.save()
+        return Response(JobDetailSerializer(job).data)
+
+    def destroy(self, request, *args, **kwargs):
+        job = self.get_object()
         if job.status == 'closed':
             return Response(
                 {"detail": "Job posting is already closed."},
@@ -148,38 +205,23 @@ def job_detail_view(request,slug):
         job.save(update_fields=['status', 'updated_at'])
         return Response(JobDetailSerializer(job).data, status=status.HTTP_200_OK)
 
-    partial = request.method =='PATCH'
-    serializer=JobWriterSerializer(job,data=request.data,partial=partial)
-    serializer.is_valid(raise_exception=True)
 
-    if serializer.validated_data.get('status') == 'published' and not job.company.is_verified:
-        return Response(
-            {
-                "detail": "Your company is pending verification by JobCrest administrators before jobs can be published. You may save drafts in the meantime."
-            },
-            status=status.HTTP_403_FORBIDDEN,
-        )
+@api_view(['PATCH'])
+@permission_classes([IsAuthenticated, IsEmployer])
+def job_status_update_view(request, slug):
+    job = get_object_or_404(Job.objects.select_related('company', 'posted_by__user'), slug=slug)
+    perm = IsJobOwner()
+    if not perm.has_object_permission(request, None, job):
+        return Response({"detail": perm.message}, status=status.HTTP_403_FORBIDDEN)
 
-    serializer.save()
-    return Response(JobDetailSerializer(job).data)
-
-@api_view(["PATCH"])
-@permission_classes([IsAuthenticated,IsEmployer])
-def job_status_update_view(request,slug):
-    job=get_object_or_404(Job,slug=slug)
-
-    if job.posted_by.user != request.user:
-        return Response({
-            "detail":"You do not have permission to modify this job."
-        },status=status.HTTP_403_FORBIDDEN)
-
-    new_status=request.data.get('status')
-    valid_statuses=[choice[0] for choice in Job.STATUS_CHOICE]
+    new_status = request.data.get('status')
+    valid_statuses = [choice[0] for choice in Job.STATUS_CHOICE]
 
     if new_status not in valid_statuses:
-        return Response({
-            "detail":f"Status must be one of {valid_statuses}."
-        },status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {"detail": f"Status must be one of {valid_statuses}."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     if new_status == 'published' and not job.company.is_verified:
         return Response(
@@ -189,87 +231,85 @@ def job_status_update_view(request,slug):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    job.status=new_status
+    job.status = new_status
     job.save(update_fields=['status'])
     return Response(JobDetailSerializer(job).data)
 
-#-------------------------Applicants for a Job -------------------------------------------------------
 
-# @api_view(['GET'])
-# @permission_classes([IsAuthenticated,IsEmployer])
-# def job_applicants_view(request,slug):
-#     job=get_object_or_404(Job,slug=slug)
+class MyPostingsListView(generics.ListAPIView):
+    """Lists all jobs posted by the authenticated employer."""
 
-#     if job.posted_by.user !=request.user:
-#         return Response({
-#             "detail":"You do not have permissions to view these applicants."
-#         },status=status.HTTP_403_FORBIDDEN)
+    permission_classes = [IsAuthenticated, IsEmployer]
+    serializer_class = JobListSerializer
+    pagination_class = None
 
-#     from applications.serilizers import ApplicationListSerializer
-#     applications = job.application.all().order_by('-applied_at')
-#     return Response(ApplicationListSerializer(applications,many=True).data)
+    def get_queryset(self):
+        employers_profile = get_object_or_404(EmployerProfile, user=self.request.user)
+        return (
+            Job.objects.filter(posted_by=employers_profile)
+            .select_related('company', 'category')
+            .order_by('-created_at')
+        )
 
-#-------------------------- Employer's own postings ------------------------------------------
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated,IsEmployer])
-def my_postings_view(request):
-    employers_profile=get_object_or_404(EmployerProfile,user=request.user)
-    jobs=Job.objects.filter(posted_by=employers_profile).order_by('-created_at')
-    return Response(JobListSerializer(jobs,many=True).data)
+class RecommendedJobsListView(generics.ListAPIView):
+    """Lists published jobs matching the authenticated job seeker's top skills."""
 
-#-------------------Recommended jobs for a jobseeker -----------------------------------------------
+    permission_classes = [IsAuthenticated, IsJobSeeker]
+    serializer_class = JobListSerializer
+    pagination_class = None
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated,isJobSeeker])
-def recommended_jobs_view(request):
-    profile=get_object_or_404(JobSeekerProfile,user=request.user)
-    skills_ids=list(profile.skills.values_list('skill_id',flat=True)[:5])
+    def get_queryset(self):
+        profile = get_object_or_404(JobSeekerProfile, user=self.request.user)
+        skills_ids = list(profile.skills.values_list('skill_id', flat=True)[:5])
+        if not skills_ids:
+            return Job.objects.none()
+        return (
+            Job.objects.filter(status='published', skill_required__in=skills_ids)
+            .select_related('company', 'category')
+            .distinct()
+            .order_by('-created_at')
+        )
 
-    if not skills_ids:
-        return Response([])
-    jobs=Job.objects.filter(
-        status='published',skill_required__in=skills_ids
-    ).distinct().order_by('-created_at')
 
-    return Response(JobListSerializer(jobs,many=True).data)
+class SavedJobsListView(generics.ListAPIView):
+    """Lists jobs bookmarked by the authenticated job seeker."""
 
-#---------------------------- Saved Jobs --------------------------------------------------
+    permission_classes = [IsAuthenticated, IsJobSeeker]
+    serializer_class = SavedJobSerializer
+    pagination_class = None
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated,isJobSeeker])
-def saved_jobs_list_view(request):
-    profile=get_object_or_404(JobSeekerProfile,user=request.user)
-    saved=SavedJob.objects.filter(jobseeker=profile).order_by('-saved_at')
-    return Response(SavedJobSerializer(saved,many=True).data)
+    def get_queryset(self):
+        profile = get_object_or_404(JobSeekerProfile, user=self.request.user)
+        return (
+            SavedJob.objects.filter(jobseeker=profile)
+            .select_related('job', 'job__company', 'job__category')
+            .order_by('-saved_at')
+        )
+
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated,isJobSeeker])
-def save_job_view(request,slug):
-    job=get_object_or_404(Job,slug=slug)
-    profile=get_object_or_404(JobSeekerProfile,user=request.user)
+@permission_classes([IsAuthenticated, IsJobSeeker])
+def save_job_view(request, slug):
+    job = get_object_or_404(Job, slug=slug)
+    profile = get_object_or_404(JobSeekerProfile, user=request.user)
 
-    saved,created=SavedJob.objects.get_or_create(jobseeker=profile,job=job)
+    saved, created = SavedJob.objects.get_or_create(jobseeker=profile, job=job)
     if not created:
-        return Response({
-            "detail":"Job already saved"
-        },status=status.HTTP_400_BAD_REQUEST)
-    return Response(SavedJobSerializer(saved).data,status=status.HTTP_201_CREATED)
+        return Response({"detail": "Job already saved"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SavedJobSerializer(saved).data, status=status.HTTP_201_CREATED)
 
-sav_job_view = save_job_view
 
 @api_view(['POST', 'DELETE'])
-@permission_classes([IsAuthenticated,isJobSeeker])
-def unsave_job_view(request,slug):
-    job=get_object_or_404(Job,slug=slug)
-    profile=get_object_or_404(JobSeekerProfile,user=request.user)
+@permission_classes([IsAuthenticated, IsJobSeeker])
+def unsave_job_view(request, slug):
+    job = get_object_or_404(Job, slug=slug)
+    profile = get_object_or_404(JobSeekerProfile, user=request.user)
 
-    saved_job=get_object_or_404(SavedJob,jobseeker=profile,job=job)
+    saved_job = get_object_or_404(SavedJob, jobseeker=profile, job=job)
     saved_job.delete()
     return Response(status=status.HTTP_204_NO_CONTENT)
 
-
-#---------------------------- Reports & Content Moderation --------------------------------
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -328,35 +368,31 @@ def create_report_view(request):
     return Response(ContentReportSerializer(report).data, status=status.HTTP_201_CREATED)
 
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated, IsPlatformAdmin])
-def admin_reports_list_view(request):
+class AdminReportsListView(generics.ListAPIView):
     """Admin-only: list all content moderation reports with status and type filters."""
-    queryset = ContentReport.objects.select_related('job', 'company', 'reporter', 'reviewed_by').all()
 
-    report_status = request.query_params.get('status')
-    if report_status:
-        queryset = queryset.filter(status=report_status)
+    permission_classes = [IsAuthenticated, IsPlatformAdmin]
+    serializer_class = ContentReportSerializer
 
-    report_type = request.query_params.get('report_type')
-    if report_type:
-        queryset = queryset.filter(report_type=report_type)
-
-    paginator_class = api_settings.DEFAULT_PAGINATION_CLASS
-    if paginator_class is not None:
-        paginator = paginator_class()
-        page = paginator.paginate_queryset(queryset, request)
-        if page is not None:
-            return paginator.get_paginated_response(ContentReportSerializer(page, many=True).data)
-
-    return Response(ContentReportSerializer(queryset, many=True).data)
+    def get_queryset(self):
+        queryset = ContentReport.objects.select_related('job', 'company', 'reporter', 'reviewed_by').all()
+        report_status = self.request.query_params.get('status')
+        if report_status:
+            queryset = queryset.filter(status=report_status)
+        report_type = self.request.query_params.get('report_type')
+        if report_type:
+            queryset = queryset.filter(report_type=report_type)
+        return queryset
 
 
 @api_view(['GET', 'PATCH'])
 @permission_classes([IsAuthenticated, IsPlatformAdmin])
 def admin_report_detail_view(request, pk):
     """Admin-only: inspect and resolve moderation reports."""
-    report = get_object_by_uuid_or_id(ContentReport, pk)
+    report = get_object_by_uuid_or_id(
+        ContentReport.objects.select_related('job', 'company', 'reporter', 'reviewed_by'),
+        pk,
+    )
 
     if request.method == 'GET':
         return Response(ContentReportSerializer(report).data)
@@ -388,3 +424,13 @@ def admin_report_detail_view(request, pk):
 
     report.save()
     return Response(ContentReportSerializer(report).data, status=status.HTTP_200_OK)
+
+
+job_category_list_view = JobCategoryListView.as_view()
+job_skills_list_view = JobSkillsListView.as_view()
+job_list_create_view = JobListCreateView.as_view()
+job_detail_view = JobDetailView.as_view()
+my_postings_view = MyPostingsListView.as_view()
+recommended_jobs_view = RecommendedJobsListView.as_view()
+saved_jobs_list_view = SavedJobsListView.as_view()
+admin_reports_list_view = AdminReportsListView.as_view()

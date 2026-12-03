@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -15,41 +15,26 @@ import {
   Coins,
   CheckCircle,
 } from 'lucide-react';
-import jobsApi from '../api/jobsApi';
+import { useJobsQuery, useCategoriesQuery } from '../hooks/useJobs';
 import JobCard from '../components/jobs/JobCard';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 
 export const Home = () => {
   const navigate = useNavigate();
-  const [featuredJobs, setFeaturedJobs] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
 
   // Search Bar State
   const [keyword, setKeyword] = useState('');
   const [location, setLocation] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
 
-  useEffect(() => {
-    const fetchData = async () => {
-      setIsLoading(true);
-      try {
-        const [jobsData, catsData] = await Promise.all([
-          jobsApi.getJobs({ ordering: '-created_at' }).catch(() => []),
-          jobsApi.getCategories().catch(() => []),
-        ]);
-        const list = Array.isArray(jobsData) ? jobsData : (jobsData.results || []);
-        setFeaturedJobs(list.slice(0, 6));
-        setCategories(catsData || []);
-      } catch (err) {
-        console.error('Home load error:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
+  const { data: jobsData, isLoading } = useJobsQuery({ ordering: '-created_at' });
+  const { data: categories = [] } = useCategoriesQuery();
+
+  const featuredJobs = useMemo(() => {
+    const list = Array.isArray(jobsData) ? jobsData : jobsData?.results || [];
+    return list.slice(0, 6);
+  }, [jobsData]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();

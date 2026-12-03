@@ -1,40 +1,62 @@
 import React, { useState, useEffect } from 'react';
-import { Filter, RotateCcw, Search, MapPin, Briefcase, DollarSign, Check, X } from 'lucide-react';
-import jobsApi from '../../api/jobsApi';
-import Button from '../common/Button';
+import { Filter, RotateCcw, Search, MapPin, DollarSign, X } from 'lucide-react';
+import { useCategoriesQuery } from '../../hooks/useJobs';
+import { useAllSkillsRepoQuery } from '../../hooks/useProfile';
+import useDebounce from '../../hooks/useDebounce';
 
 export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters }) => {
-  const [categories, setCategories] = useState([]);
-  const [allSkills, setAllSkills] = useState([]);
-  const [skillInput, setSkillInput] = useState('');
+  const { data: categories = [] } = useCategoriesQuery();
+  const { data: allSkills = [] } = useAllSkillsRepoQuery();
+
+  // Local input state keeps typing responsive & prevents per-keystroke URL history entries
+  const [searchInput, setSearchInput] = useState(filters.search || '');
+  const [locationInput, setLocationInput] = useState(filters.location || '');
+  const [salaryInput, setSalaryInput] = useState(filters.salary_min || '');
+
+  const debouncedSearch = useDebounce(searchInput, 350);
+  const debouncedLocation = useDebounce(locationInput, 350);
+  const debouncedSalary = useDebounce(salaryInput, 350);
+
+  // Sync local inputs when URL query params change (e.g. browser Back/Forward or Reset)
+  useEffect(() => {
+    setSearchInput(filters.search || '');
+  }, [filters.search]);
 
   useEffect(() => {
-    const loadMetadata = async () => {
-      try {
-        const [cats, sks] = await Promise.all([
-          jobsApi.getCategories().catch(() => []),
-          jobsApi.getSkills().catch(() => []),
-        ]);
-        setCategories(cats);
-        setAllSkills(sks);
-      } catch (err) {
-        console.error('Failed to load filter metadata:', err);
-      }
-    };
-    loadMetadata();
-  }, []);
+    setLocationInput(filters.location || '');
+  }, [filters.location]);
+
+  useEffect(() => {
+    setSalaryInput(filters.salary_min || '');
+  }, [filters.salary_min]);
+
+  // Commit debounced values to URL query params only when changed
+  useEffect(() => {
+    if (debouncedSearch !== (filters.search || '')) {
+      onFilterChange({ search: debouncedSearch });
+    }
+  }, [debouncedSearch]);
+
+  useEffect(() => {
+    if (debouncedLocation !== (filters.location || '')) {
+      onFilterChange({ location: debouncedLocation });
+    }
+  }, [debouncedLocation]);
+
+  useEffect(() => {
+    if (debouncedSalary !== (filters.salary_min || '')) {
+      onFilterChange({ salary_min: debouncedSalary });
+    }
+  }, [debouncedSalary]);
 
   const selectedSkills = filters.skills
     ? filters.skills.split(',').filter(Boolean)
     : [];
 
   const handleToggleSkill = (skillName) => {
-    let next;
-    if (selectedSkills.includes(skillName)) {
-      next = selectedSkills.filter((s) => s !== skillName);
-    } else {
-      next = [...selectedSkills, skillName];
-    }
+    const next = selectedSkills.includes(skillName)
+      ? selectedSkills.filter((s) => s !== skillName)
+      : [...selectedSkills, skillName];
     onFilterChange({ skills: next.join(',') });
   };
 
@@ -70,8 +92,8 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
           <input
             type="text"
             placeholder="Job title, keywords, or role..."
-            value={filters.search || ''}
-            onChange={(e) => onFilterChange({ search: e.target.value })}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="w-full bg-sand-canvas/50 border border-sand-border rounded-xl pl-9 pr-3 py-2 text-xs text-ink-charcoal placeholder:text-ink-subtle focus:outline-none focus:border-wine-deep focus:bg-white transition-all"
           />
         </div>
@@ -87,8 +109,8 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
           <input
             type="text"
             placeholder="City, region, or country..."
-            value={filters.location || ''}
-            onChange={(e) => onFilterChange({ location: e.target.value })}
+            value={locationInput}
+            onChange={(e) => setLocationInput(e.target.value)}
             className="w-full bg-sand-canvas/50 border border-sand-border rounded-xl pl-9 pr-3 py-2 text-xs text-ink-charcoal placeholder:text-ink-subtle focus:outline-none focus:border-wine-deep focus:bg-white transition-all"
           />
         </div>
@@ -164,8 +186,10 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
       <div className="space-y-2">
         <label className="text-xs font-bold uppercase tracking-wider text-ink-muted flex items-center justify-between">
           <span>Minimum Salary</span>
-          {filters.salary_min && (
-            <span className="text-wine-deep font-semibold">₹ {Number(filters.salary_min).toLocaleString()}</span>
+          {salaryInput && (
+            <span className="text-wine-deep font-semibold">
+              ₹ {Number(salaryInput).toLocaleString()}
+            </span>
           )}
         </label>
         <div className="relative">
@@ -173,8 +197,8 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
           <input
             type="number"
             placeholder="e.g. 500000"
-            value={filters.salary_min || ''}
-            onChange={(e) => onFilterChange({ salary_min: e.target.value })}
+            value={salaryInput}
+            onChange={(e) => setSalaryInput(e.target.value)}
             className="w-full bg-sand-canvas/50 border border-sand-border rounded-xl pl-9 pr-3 py-2 text-xs text-ink-charcoal placeholder:text-ink-subtle focus:outline-none focus:border-wine-deep focus:bg-white"
           />
         </div>
@@ -186,7 +210,6 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
           Required Skills
         </label>
 
-        {/* Selected skills pills */}
         {selectedSkills.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-2">
             {selectedSkills.map((sk) => (
@@ -204,7 +227,6 @@ export const JobFilterSidebar = ({ filters = {}, onFilterChange, onResetFilters 
           </div>
         )}
 
-        {/* Quick select from available skills */}
         <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto pt-1">
           {allSkills.slice(0, 15).map((sk) => {
             const isSelected = selectedSkills.includes(sk.name);

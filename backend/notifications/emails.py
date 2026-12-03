@@ -86,8 +86,8 @@ def _send_email_message(subject, text_body, html_body, recipient_list, attachmen
         return False
 
 
-def send_otp_email_message(email, otp_code, purpose, fail_silently=False):
-    """Sends a 6-digit OTP email for registration verification or password reset."""
+def send_otp_email_message(email, otp_code, purpose, fail_silently=False, reset_url=None):
+    """Sends a 6-digit OTP email for registration verification or password reset (with optional uid/token link)."""
     if purpose == 'registration':
         subject = "Your JobCrest Email Verification Code"
         heading = "Verify your email address"
@@ -96,15 +96,24 @@ def send_otp_email_message(email, otp_code, purpose, fail_silently=False):
     else:
         subject = "Your JobCrest Password Reset Code"
         heading = "Password reset verification"
-        intro = "We received a request to reset your JobCrest password. Enter the 6-digit code below to continue:"
+        intro = "We received a request to reset your JobCrest password. Enter the 6-digit code below or click the reset link:"
         outro = "This code expires in 10 minutes. If you did not request a password reset, no action is needed."
 
-    text_body = f"Hello,\n\n{intro}\n\n    {otp_code}\n\n{outro}\n\n— The JobCrest Team\n"
+    link_text = f"\nOr reset directly via this link:\n{reset_url}\n" if reset_url else ""
+    link_html = (
+        f"<p style=\"margin:20px 0;text-align:center;\">"
+        f"<a href=\"{escape(reset_url)}\" style=\"display:inline-block;padding:12px 24px;background:#5E1D2F;color:#FFFFFF;text-decoration:none;border-radius:10px;font-weight:600;\">Reset Password via Link</a></p>"
+        f"<p style=\"font-size:12px;color:#7A6C6F;word-break:break-all;\">Direct link: {escape(reset_url)}</p>"
+        if reset_url else ""
+    )
+
+    text_body = f"Hello,\n\n{intro}\n\n    {otp_code}\n{link_text}\n{outro}\n\n— The JobCrest Team\n"
     html_body = _wrap_html_email(
         heading,
         f"<p>Hello,</p><p>{escape(intro)}</p>"
         f"<div style=\"margin:20px 0;padding:16px 24px;background:#FAF8F5;border:1px solid #E8DFD5;border-radius:12px;text-align:center;\">"
         f"<span style=\"font-size:28px;font-weight:800;letter-spacing:6px;color:#5E1D2F;\">{escape(str(otp_code))}</span></div>"
+        f"{link_html}"
         f"<p style=\"color:#6E6265;font-size:13px;\">{escape(outro)}</p>",
     )
     return _send_email_message(subject, text_body, html_body, [email], fail_silently=fail_silently)

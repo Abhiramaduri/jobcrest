@@ -1,65 +1,105 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Calendar, FileText, Briefcase, CheckCheck, Check } from 'lucide-react';
 import notificationsApi from '../../api/notificationsApi';
 import { useAuth } from '../../context/AuthContext';
 
+const notificationKeys = {
+  all: ['notifications'],
+  list: () => [...notificationKeys.all, 'list'],
+  unreadCount: () => [...notificationKeys.all, 'unread-count'],
+};
+
 export const NotificationBell = ({ onOpen }) => {
   const { isAuthenticated, isEmployer, isJobSeeker } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
 
-  const fetchUnreadCount = useCallback(async () => {
-    if (!isAuthenticated) return;
-    try {
-      const data = await notificationsApi.getUnreadCount();
-      setUnreadCount(typeof data?.unread_count === 'number' ? data.unread_count : 0);
-    } catch {
-      // Silently ignore background polling errors
-    }
-  }, [isAuthenticated]);
+  const { data: unreadData } = useQuery({
+    queryKey: notificationKeys.unreadCount(),
+    queryFn: notificationsApi.getUnreadCount,
+    enabled: isAuthenticated,
+    refetchInterval: 30 * 1000,
+  });
 
-  const fetchNotifications = useCallback(async () => {
-    if (!isAuthenticated) return;
-    setIsLoading(true);
-    try {
-      const data = await notificationsApi.getNotifications();
-      const list = Array.isArray(data) ? data : (data?.results || []);
-      setNotifications(list);
-      const unread = list.filter((n) => !n.is_read).length;
-      if (Array.isArray(data)) {
-        setUnreadCount(unread);
-      } else {
-        fetchUnreadCount();
-      }
-    } catch {
-      // Keep previous list on error
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAuthenticated, fetchUnreadCount]);
+  const {
+    data: listData,
+    isLoading,
+    refetch: refetchNotifications,
+  } = useQuery({
+    queryKey: notificationKeys.list(),
+    queryFn: () => notificationsApi.getNotifications(),
+    enabled: isAuthenticated && isOpen,
+  });
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setNotifications([]);
-      setUnreadCount(0);
-      return;
-    }
-    fetchUnreadCount();
-    const intervalId = setInterval(fetchUnreadCount, 30000);
-    return () => clearInterval(intervalId);
-  }, [isAuthenticated, fetchUnreadCount]);
+  const unreadCount = typeof unreadData?.unread_count === 'number' ? unreadData.unread_count : 0;
+
+  const notifications = useMemo(
+    () => (Array.isArray(listData) ? listData : listData?.results || []),
+    [listData]
+  );
+
+  const markReadMutation = useMutation({
+    mutationFn: (id) => notificationsApi.markAsRead(id),
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.all });
+      const prevList = queryClient.getQueryData(notificationKeys.list());
+      const prevCount = queryClient.getQueryData(notificationKeys.unreadCount());
+
+      queryClient.setQueryData(notificationKeys.list(), (old) => {
+        const items = Array.isArray(old) ? old : old?.results || [];
+        const next = items.map((item) => (item.id === id ? { ...item, is_read: true } : item));
+        return Array.isArray(old) ? next : { ...(old || {}), results: next };
+      });
+      queryClient.setQueryData(notificationKeys.unreadCount(), (old) => ({
+        unread_count: Math.max(0, (old?.unread_count || 0) - 1),
+      }));
+
+      return { prevList, prevCount };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prevList !== undefined) queryClient.setQueryData(notificationKeys.list(), ctx.prevList);
+      if (ctx?.prevCount !== undefined) queryClient.setQueryData(notificationKeys.unreadCount(), ctx.prevCount);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  });
+
+  const markAllReadMutation = useMutation({
+    mutationFn: notificationsApi.markAllAsRead,
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.all });
+      const prevList = queryClient.getQueryData(notificationKeys.list());
+      const prevCount = queryClient.getQueryData(notificationKeys.unreadCount());
+
+      queryClient.setQueryData(notificationKeys.list(), (old) => {
+        const items = Array.isArray(old) ? old : old?.results || [];
+        const next = items.map((item) => ({ ...item, is_read: true }));
+        return Array.isArray(old) ? next : { ...(old || {}), results: next };
+      });
+      queryClient.setQueryData(notificationKeys.unreadCount(), { unread_count: 0 });
+
+      return { prevList, prevCount };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevList !== undefined) queryClient.setQueryData(notificationKeys.list(), ctx.prevList);
+      if (ctx?.prevCount !== undefined) queryClient.setQueryData(notificationKeys.unreadCount(), ctx.prevCount);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  });
 
   const handleToggle = () => {
     const nextOpen = !isOpen;
     setIsOpen(nextOpen);
     if (nextOpen) {
       if (onOpen) onOpen();
-      fetchNotifications();
+      refetchNotifications();
     }
   };
 
@@ -76,30 +116,16 @@ export const NotificationBell = ({ onOpen }) => {
     return isJobSeeker ? '/applications' : '/employer/dashboard';
   };
 
-  const handleNotificationClick = async (notif) => {
+  const handleNotificationClick = (notif) => {
     if (!notif.is_read) {
-      try {
-        await notificationsApi.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((item) => (item.id === notif.id ? { ...item, is_read: true } : item))
-        );
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      } catch {
-        // Proceed with navigation even if mark-read fails
-      }
+      markReadMutation.mutate(notif.id);
     }
     setIsOpen(false);
     navigate(getTargetRoute(notif));
   };
 
-  const handleMarkAllRead = async () => {
-    try {
-      await notificationsApi.markAllAsRead();
-      setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })));
-      setUnreadCount(0);
-    } catch {
-      // Ignore error
-    }
+  const handleMarkAllRead = () => {
+    markAllReadMutation.mutate();
   };
 
   const renderIcon = (type) => {
@@ -164,8 +190,10 @@ export const NotificationBell = ({ onOpen }) => {
 
             <div className="max-h-96 overflow-y-auto divide-y divide-sand-border/60">
               {isLoading ? (
-                <div className="p-6 text-center text-xs text-ink-muted">
-                  Loading notifications...
+                <div className="p-3 space-y-2.5">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-12 rounded-xl bg-sand-canvas/60 skeleton" />
+                  ))}
                 </div>
               ) : notifications.length === 0 ? (
                 <div className="p-8 text-center space-y-2">

@@ -29,7 +29,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             JobSeekerProfile.objects.create(user=user, full_name=user.username)
         return user
 
-class UserSerilizer(serializers.ModelSerializer):
+class UserSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)
 
     class Meta:
@@ -39,8 +39,6 @@ class UserSerilizer(serializers.ModelSerializer):
             'is_verified', 'is_banned', 'ban_reason', 'banned_at', 'created_at',
         )
         read_only_fields = ('id', 'uuid', 'is_verified', 'is_banned', 'ban_reason', 'banned_at', 'created_at')
-
-UserSerializer = UserSerilizer
 
 class SkillSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)

@@ -49,15 +49,21 @@ class Job(models.Model):
     salary_min = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True)
     salary_max = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True)
     salary_currency = models.CharField(max_length=10, default='INR')
-    location = models.CharField(max_length=255, blank=True)
+    location = models.CharField(max_length=255, blank=True, db_index=True)
     is_remote = models.BooleanField(default=False)
     skill_required = models.ManyToManyField(Skill, blank=True, related_name='jobs')
     vacancies = models.PositiveIntegerField(default=1)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICE, default='draft')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICE, default='draft', db_index=True)
     application_deadline = models.DateField(blank=True, null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
     views_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', '-created_at'], name='job_status_created_idx'),
+            models.Index(fields=['category', 'status'], name='job_category_status_idx'),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.slug:

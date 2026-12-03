@@ -90,3 +90,109 @@ h1, h2, h3, .font-display {
   background-size: 200% 100%;
   animation: shimmer 1.8s infinite;
 }
+
+/* ── Dark Mode Theme Overrides ── */
+html.dark {
+  color-scheme: dark;
+  --color-sand-canvas: #141113;
+  --color-sand-surface: #1D181B;
+  --color-sand-border: #32292E;
+  --color-sand-muted: #463A40;
+  --color-text-charcoal: #F4ECEE;
+  --color-text-muted: #B8A9AF;
+  --color-wine-tint: #2D161D;
+}
+
+html.dark body {
+  background-color: #141113;
+  color: #F4ECEE;
+}
+
+html.dark .bg-white {
+  background-color: #1D181B;
+}
+
+html.dark .bg-sand-canvas,
+html.dark .bg-sand-canvas\/90,
+html.dark .bg-sand-canvas\/60,
+html.dark .bg-sand-canvas\/50,
+html.dark .bg-sand-canvas\/40,
+html.dark .bg-sand-canvas\/30 {
+  background-color: #161214;
+}
+
+html.dark .bg-sand-surface {
+  background-color: #231D20;
+}
+
+html.dark .bg-wine-tint,
+html.dark .bg-wine-tint\/60,
+html.dark .bg-wine-tint\/40,
+html.dark .bg-wine-tint\/30 {
+  background-color: #2E151C;
+}
+
+html.dark .border-sand-border,
+html.dark .border-sand-border\/80,
+html.dark .border-sand-border\/70,
+html.dark .border-sand-border\/60 {
+  border-color: #342B30;
+}
+
+html.dark .divide-sand-border > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-sand-border\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #342B30;
+}
+
+html.dark .text-ink-charcoal {
+  color: #F4ECEE;
+}
+
+html.dark .text-ink-muted {
+  color: #B8A9AF;
+}
+
+html.dark .text-ink-subtle {
+  color: #8E7E85;
+}
+
+html.dark .text-wine-deep {
+  color: #F2B8C0;
+}
+
+html.dark .text-wine-burgundy {
+  color: #E28E99;
+}
+
+html.dark .bg-wine-deep {
+  background-color: #7D1B27;
+}
+
+html.dark .hover\:bg-wine-burgundy:hover {
+  background-color: #932331;
+}
+
+html.dark .hover\:bg-wine-tint:hover,
+html.dark .hover\:bg-wine-tint\/40:hover,
+html.dark .hover\:bg-wine-tint\/30:hover {
+  background-color: #331921;
+}
+
+html.dark .skeleton {
+  background: linear-gradient(90deg, #251F22 25%, #322A2E 50%, #251F22 75%);
+  background-size: 200% 100%;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color: #F4ECEE;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #141113;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #463A40;
+}

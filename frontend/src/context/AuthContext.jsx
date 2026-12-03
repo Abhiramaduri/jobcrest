@@ -1,35 +1,45 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import authApi from '../api/authApi';
+import {
+  clearAccessToken,
+  getAccessToken,
+  refreshAccessToken,
+  setAccessToken,
+} from '../api/axiosInstance';
+import queryClient from '../api/queryClient';
 
 const AuthContext = createContext(null);
 
+const purgeLegacyLocalStorageTokens = () => {
+  try {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('jobcrest_user');
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem('jobcrest_user');
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Initialize auth check from server
+  // Hydrate session on startup via httpOnly refresh cookie -> in-memory access token
   const checkAuth = useCallback(async () => {
-    const token = localStorage.getItem('access_token');
-    if (!token) {
-      setUser(null);
-      setIsLoading(false);
-      return;
-    }
-
+    purgeLegacyLocalStorageTokens();
     try {
+      if (!getAccessToken()) {
+        await refreshAccessToken();
+      }
+      if (!getAccessToken()) {
+        setUser(null);
+        return;
+      }
       const userData = await authApi.getMe();
       setUser(userData);
-      localStorage.setItem('jobcrest_user', JSON.stringify(userData));
-    } catch (err) {
-      console.warn('Auth check failed, token may be expired:', err);
-      // If refresh failed, axios interceptor dispatches auth:logout
+    } catch {
+      clearAccessToken();
+      setUser(null);
     } finally {
       setIsLoading(false);
     }
@@ -39,10 +49,9 @@ export const AuthProvider = ({ children }) => {
     checkAuth();
 
     const handleForceLogout = () => {
+      clearAccessToken();
       setUser(null);
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
-      localStorage.removeItem('jobcrest_user');
+      queryClient.clear();
     };
 
     window.addEventListener('auth:logout', handleForceLogout);
@@ -51,39 +60,35 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (credentials) => {
     const data = await authApi.login(credentials);
-    localStorage.setItem('access_token', data.access);
-    localStorage.setItem('refresh_token', data.refresh);
+    setAccessToken(data.access);
     setUser(data.user);
-    localStorage.setItem('jobcrest_user', JSON.stringify(data.user));
+    queryClient.clear();
     return data.user;
   };
 
   const register = async (payload) => {
     const data = await authApi.register(payload);
-    localStorage.setItem('access_token', data.access);
-    localStorage.setItem('refresh_token', data.refresh);
+    setAccessToken(data.access);
     setUser(data.user);
-    localStorage.setItem('jobcrest_user', JSON.stringify(data.user));
+    queryClient.clear();
     return data.user;
   };
 
   const logout = async () => {
-    const refreshToken = localStorage.getItem('refresh_token');
     try {
-      await authApi.logout(refreshToken);
+      await authApi.logout();
     } catch (err) {
       console.error('Logout error:', err);
     } finally {
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
-      localStorage.removeItem('jobcrest_user');
+      clearAccessToken();
+      purgeLegacyLocalStorageTokens();
       setUser(null);
+      queryClient.clear();
     }
   };
 
   const updateUser = (updatedUser) => {
     setUser(updatedUser);
-    localStorage.setItem('jobcrest_user', JSON.stringify(updatedUser));
   };
 
   const role = user?.user_type || null; // 'jobseeker' | 'employer' | 'admin'

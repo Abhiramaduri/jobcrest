@@ -1,0 +1,8 @@
+-r base.txt
+
+# Development, testing, and dependency management tools
+psycopg2-binary==2.9.13
+pytest>=8.3.0
+pytest-django>=4.9.0
+ruff>=0.9.0
+pip-tools>=7.4.0

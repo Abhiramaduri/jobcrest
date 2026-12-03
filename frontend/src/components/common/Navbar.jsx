@@ -14,14 +14,18 @@ import {
   Menu,
   X,
   ChevronDown,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import Button from './Button';
 import Badge from './Badge';
 import NotificationBell from './NotificationBell';
 
 export const Navbar = () => {
   const { user, role, isJobSeeker, isEmployer, isAuthenticated, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const navigate = useNavigate();
@@ -120,6 +124,16 @@ export const Navbar = () => {
 
         {/* Right Action / Auth Buttons */}
         <div className="hidden md:flex items-center gap-3">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="p-2 rounded-xl border border-sand-border hover:border-wine-burgundy bg-white text-ink-charcoal hover:text-wine-deep transition-all shadow-xs"
+          >
+            {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+          </button>
+
           {!isAuthenticated ? (
             <div className="flex items-center gap-2">
               <Button
@@ -236,6 +250,14 @@ export const Navbar = () => {
 
         {/* Mobile menu button */}
         <div className="flex md:hidden items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="p-2 rounded-xl border border-sand-border bg-white text-ink-charcoal"
+          >
+            {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+          </button>
           <NotificationBell onOpen={() => setMobileMenuOpen(false)} />
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}

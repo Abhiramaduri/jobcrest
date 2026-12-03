@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { FileText, Upload, CheckCircle2, Download, AlertCircle, RefreshCw } from 'lucide-react';
+import { FileText, Upload, CheckCircle2, Download, AlertCircle, RefreshCw, Eye } from 'lucide-react';
 import profileApi from '../../api/profileApi';
 import Button from '../common/Button';
+import ResumePreviewModal from '../common/ResumePreviewModal';
 import toast from 'react-hot-toast';
 
 export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   const handleFile = async (file) => {
     if (!file) return;
@@ -82,14 +84,22 @@ export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsPreviewOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-wine-deep text-white text-xs font-semibold hover:bg-wine-burgundy flex items-center gap-1.5 shadow-xs transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" /> Preview
+            </button>
             <a
               href={resumeUrl}
               target="_blank"
               rel="noopener noreferrer"
+              download
               className="px-3 py-1.5 rounded-lg border border-sand-border bg-white text-xs font-semibold text-wine-deep hover:bg-sand-surface flex items-center gap-1.5 shadow-xs transition-colors"
             >
-              <Download className="w-3.5 h-3.5" /> View / Download
+              <Download className="w-3.5 h-3.5" /> Download
             </a>
           </div>
         </div>
@@ -143,6 +153,13 @@ export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
           </label>
         </div>
       </div>
+
+      <ResumePreviewModal
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        resumeUrl={resumeUrl}
+        candidateName="My Resume"
+      />
     </div>
   );
 };

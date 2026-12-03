@@ -339,6 +339,7 @@ class ResumeUploadValidationAndStorageTests(TestCase):
         self.assertEqual(res_download.status_code, status.HTTP_200_OK)
         self.assertEqual(res_download.headers.get("Content-Type"), "application/pdf")
         self.assertIn("inline", res_download.headers.get("Content-Disposition"))
+        self.assertEqual(res_download.headers.get("X-Frame-Options"), "SAMEORIGIN")
 
     def test_cloud_storage_django_storages_backend_availability(self):
         """Verify that django-storages S3Storage is importable and configurable."""
@@ -634,5 +635,154 @@ class UserBanAndModerationTests(TestCase):
         self.assertFalse(res_unban.data["is_banned"])
         self.target_user.refresh_from_db()
         self.assertFalse(self.target_user.is_banned)
+
+
+class CookieJWTAuthSecurityTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="cookie_user",
+            email="cookie_user@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_login_sets_httponly_secure_samesite_refresh_cookie_and_omits_refresh_from_body(self):
+        """Login sets refresh JWT in httpOnly/Secure/SameSite cookie and returns only access token in JSON."""
+        from django.test import override_settings
+        from accounts.auth_cookies import get_refresh_cookie_name
+
+        with override_settings(JWT_COOKIE_SECURE=True):
+            res = self.client.post(
+                "/api/v1/auth/login/",
+                {"username": "cookie_user", "password": "StrongPassword123!"},
+            )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("access", res.data)
+        self.assertNotIn("refresh", res.data)
+
+        cookie_name = get_refresh_cookie_name()
+        self.assertIn(cookie_name, res.cookies)
+        cookie = res.cookies[cookie_name]
+        self.assertTrue(cookie["httponly"])
+        self.assertTrue(cookie["secure"])
+        self.assertEqual(cookie["samesite"], "Lax")
+
+    def test_cookie_refresh_rotates_token_and_logout_clears_cookie(self):
+        """Refresh endpoint rotates cookie token without leaking it to JS; logout blacklists & clears cookie."""
+        from accounts.auth_cookies import get_refresh_cookie_name
+
+        cookie_name = get_refresh_cookie_name()
+        res_login = self.client.post(
+            "/api/v1/auth/login/",
+            {"username": "cookie_user", "password": "StrongPassword123!"},
+            **{"wsgi.url_scheme": "https"},
+        )
+        self.assertEqual(res_login.status_code, status.HTTP_200_OK)
+        first_refresh_val = res_login.cookies[cookie_name].value
+
+        # Refresh over HTTPS sends the Secure cookie automatically
+        res_refresh = self.client.post("/api/v1/auth/refresh/", {}, **{"wsgi.url_scheme": "https"})
+        self.assertEqual(res_refresh.status_code, status.HTTP_200_OK)
+        self.assertIn("access", res_refresh.data)
+        self.assertNotIn("refresh", res_refresh.data)
+        rotated_refresh_val = res_refresh.cookies[cookie_name].value
+        self.assertNotEqual(rotated_refresh_val, first_refresh_val)
+
+        # Old refresh token was blacklisted on rotation and cannot be replayed
+        self.client.cookies[cookie_name] = first_refresh_val
+        res_replay = self.client.post("/api/v1/auth/refresh/", {}, **{"wsgi.url_scheme": "https"})
+        self.assertEqual(res_replay.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Restore rotated cookie and log out with in-memory access token
+        self.client.cookies[cookie_name] = rotated_refresh_val
+        access = res_refresh.data["access"]
+        res_logout = self.client.post(
+            "/api/v1/auth/logout/",
+            {},
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            **{"wsgi.url_scheme": "https"},
+        )
+        self.assertEqual(res_logout.status_code, status.HTTP_205_RESET_CONTENT)
+        self.assertEqual(res_logout.cookies[cookie_name].value, "")
+
+
+class PasswordResetUidTokenFlowTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="reset_link_user",
+            email="reset_link@example.com",
+            password="OldStrongPassword123!",
+            user_type="jobseeker",
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_password_reset_sends_uid_token_link_validates_and_resets_password(self):
+        """Password reset sends uid/token link in email, validates it, and updates password."""
+        import re
+        from django.core import mail
+
+        mail.outbox.clear()
+        res_req = self.client.post(
+            "/api/v1/auth/password-reset/",
+            {"email": "reset_link@example.com"},
+        )
+        self.assertEqual(res_req.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+
+        body = mail.outbox[0].body
+        match = re.search(r"/reset-password\?uid=([^&\s]+)&token=([^\s]+)", body)
+        self.assertIsNotNone(match, f"Expected uid/token reset URL in email body: {body}")
+        uid, token = match.group(1), match.group(2)
+
+        # Validate endpoint returns valid=True
+        res_val = self.client.get(f"/api/v1/auth/password-reset/validate/?uid={uid}&token={token}")
+        self.assertEqual(res_val.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_val.data["valid"])
+
+        # Invalid token fails validation cleanly
+        res_bad_val = self.client.get(f"/api/v1/auth/password-reset/validate/?uid={uid}&token=invalid-token")
+        self.assertEqual(res_bad_val.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Confirm reset with uid + token
+        res_confirm = self.client.post(
+            "/api/v1/auth/password-reset-confirm/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "BrandNewPassword999!",
+                "confirm_password": "BrandNewPassword999!",
+            },
+        )
+        self.assertEqual(res_confirm.status_code, status.HTTP_200_OK)
+
+        # Verify password updated & token cannot be reused
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("BrandNewPassword999!"))
+
+        res_reuse = self.client.post(
+            "/api/v1/auth/password-reset-confirm/",
+            {
+                "uid": uid,
+                "token": token,
+                "new_password": "AnotherPassword888!",
+                "confirm_password": "AnotherPassword888!",
+            },
+        )
+        self.assertEqual(res_reuse.status_code, status.HTTP_400_BAD_REQUEST)
+
+
 
 

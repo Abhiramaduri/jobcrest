@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
@@ -10,26 +10,20 @@ import {
   Briefcase,
   Flag,
 } from 'lucide-react';
-import companyApi from '../api/companyApi';
+import { useCompaniesQuery } from '../hooks/useCompanies';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 import ReportModal from '../components/common/ReportModal';
 
 export const Companies = () => {
-  const [companies, setCompanies] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [reportingCompany, setReportingCompany] = useState(null);
+  const { data, isLoading } = useCompaniesQuery();
 
-  useEffect(() => {
-    companyApi
-      .getCompanies()
-      .then((data) => {
-        setCompanies(Array.isArray(data) ? data : (data.results || []));
-      })
-      .catch((err) => console.error('Failed to load companies:', err))
-      .finally(() => setIsLoading(false));
-  }, []);
+  const companies = useMemo(
+    () => (Array.isArray(data) ? data : data?.results || []),
+    [data]
+  );
 
   const filteredCompanies = companies.filter((c) =>
     (c.name || '').toLowerCase().includes(search.toLowerCase()) ||

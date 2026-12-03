@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo } from 'react';
 import {
   Calendar,
   Clock,
@@ -6,35 +6,20 @@ import {
   MapPin,
   Phone,
   ExternalLink,
-  Building2,
-  FileText,
-  Sparkles,
+  AlertCircle,
 } from 'lucide-react';
-import applicationsApi from '../api/applicationsApi';
+import { useMyInterviewsQuery } from '../hooks/useApplications';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
-import toast from 'react-hot-toast';
+import { ListRowSkeleton } from '../components/common/Skeleton';
 
 export const Interviews = () => {
-  const [interviews, setInterviews] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { data, isLoading, isError, refetch } = useMyInterviewsQuery(true);
 
-  const loadInterviews = async () => {
-    setIsLoading(true);
-    try {
-      const data = await applicationsApi.getMyInterviews();
-      setInterviews(Array.isArray(data) ? data : (data.results || []));
-    } catch (err) {
-      console.error('Failed to load candidate interviews:', err);
-      toast.error('Failed to load interview schedule');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadInterviews();
-  }, []);
+  const interviews = useMemo(
+    () => (Array.isArray(data) ? data : data?.results || []),
+    [data]
+  );
 
   const getModeIcon = (mode) => {
     switch (mode) {
@@ -59,10 +44,16 @@ export const Interviews = () => {
       </div>
 
       {isLoading ? (
-        <div className="space-y-4">
-          {[1, 2].map((n) => (
-            <div key={n} className="h-32 bg-white rounded-2xl border border-sand-border skeleton" />
-          ))}
+        <ListRowSkeleton count={3} height="h-32" />
+      ) : isError ? (
+        <div className="bg-white rounded-3xl border border-rose-200 p-10 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+          <h3 className="font-display text-lg font-bold text-ink-charcoal">
+            Failed to load interview schedule
+          </h3>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
         </div>
       ) : interviews.length === 0 ? (
         <div className="bg-white rounded-3xl border border-sand-border p-12 text-center space-y-4 shadow-wine-sm">

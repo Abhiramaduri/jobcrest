@@ -179,7 +179,7 @@ class ApplicationValidationTests(TestCase):
         """Simulated race-condition IntegrityError returns clean HTTP 400."""
         job = self._create_job("race-job", job_status="published")
         self.client.force_authenticate(user=self.seeker_user)
-        with patch("applications.serializers.ApplicationCreaterSerializer.save", side_effect=IntegrityError("unique constraint")):
+        with patch("applications.serializers.ApplicationCreateSerializer.save", side_effect=IntegrityError("unique constraint")):
             res = self.client.post("/api/applications/", {"job": str(job.uuid), "cover_letter": "Race"})
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("already applied", res.data.get("detail", "").lower())
@@ -329,3 +329,12 @@ class ApplicationStateMachineAndWithdrawTests(TestCase):
         })
         self.assertEqual(res_interview.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Interview.objects.filter(application=self.application).count(), 0)
+
+    def test_application_list_includes_job_slug(self):
+        """Candidate application list exposes job_slug for frontend navigation."""
+        self.client.force_authenticate(user=self.seeker_user)
+        res = self.client.get("/api/v1/applications/my-applications/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        items = res.data.get("results", res.data) if isinstance(res.data, dict) else res.data
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["job_slug"], self.job.slug)

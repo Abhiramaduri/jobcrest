@@ -1,55 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   FileText,
-  Building2,
   Calendar,
-  Clock,
-  ArrowRight,
   Video,
   Trash2,
   AlertCircle,
   Briefcase,
+  History,
 } from 'lucide-react';
-import applicationsApi from '../api/applicationsApi';
+import {
+  useMyApplicationsQuery,
+  useWithdrawApplicationMutation,
+} from '../hooks/useApplications';
 import { StatusBadge } from '../components/common/Badge';
 import Button from '../components/common/Button';
-import toast from 'react-hot-toast';
+import { ListRowSkeleton } from '../components/common/Skeleton';
+import ApplicationTimelineModal from '../components/applications/ApplicationTimelineModal';
 
 export const Applications = () => {
-  const [applications, setApplications] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isDeletingId, setIsDeletingId] = useState(null);
+  const [timelineAppId, setTimelineAppId] = useState(null);
+  const { data, isLoading, isError, refetch } = useMyApplicationsQuery(true);
+  const withdrawMutation = useWithdrawApplicationMutation();
 
-  const loadApplications = async () => {
-    setIsLoading(true);
-    try {
-      const data = await applicationsApi.getMyApplications();
-      setApplications(Array.isArray(data) ? data : (data.results || []));
-    } catch (err) {
-      console.error('Failed to load applications:', err);
-      toast.error('Failed to load your applications');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const applications = useMemo(
+    () => (Array.isArray(data) ? data : data?.results || []),
+    [data]
+  );
 
-  useEffect(() => {
-    loadApplications();
-  }, []);
-
-  const handleWithdraw = async (appId) => {
+  const handleWithdraw = (appId) => {
     if (!window.confirm('Are you sure you want to withdraw this application? The employer will see it marked as withdrawn.')) return;
-    setIsDeletingId(appId);
-    try {
-      await applicationsApi.withdrawApplication(appId);
-      toast.success('Application withdrawn successfully');
-      loadApplications();
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to withdraw application');
-    } finally {
-      setIsDeletingId(null);
-    }
+    withdrawMutation.mutate(appId);
   };
 
   return (
@@ -73,13 +54,16 @@ export const Applications = () => {
       </div>
 
       {isLoading ? (
-        <div className="space-y-4">
-          {[1, 2, 3].map((n) => (
-            <div
-              key={n}
-              className="h-28 bg-white rounded-2xl border border-sand-border p-6 skeleton"
-            />
-          ))}
+        <ListRowSkeleton count={3} height="h-28" />
+      ) : isError ? (
+        <div className="bg-white rounded-3xl border border-rose-200 p-10 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+          <h3 className="font-display text-lg font-bold text-ink-charcoal">
+            Failed to load your applications
+          </h3>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
         </div>
       ) : applications.length === 0 ? (
         <div className="bg-white rounded-3xl border border-sand-border p-12 text-center space-y-4 shadow-wine-sm">
@@ -133,12 +117,20 @@ export const Applications = () => {
                   </div>
                 </div>
 
-                {/* Actions */}
                 <div className="flex items-center gap-2 flex-shrink-0 self-end md:self-center">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={History}
+                    onClick={() => setTimelineAppId(app.id)}
+                  >
+                    Track Timeline
+                  </Button>
+
                   {!['withdrawn', 'hired', 'rejected'].includes(app.status) && (
                     <button
                       onClick={() => handleWithdraw(app.id)}
-                      disabled={isDeletingId === app.id}
+                      disabled={withdrawMutation.isPending && withdrawMutation.variables === app.id}
                       className="p-2 rounded-xl text-ink-subtle hover:text-status-error hover:bg-rose-50 transition-colors"
                       title="Withdraw Application"
                     >
@@ -146,9 +138,9 @@ export const Applications = () => {
                     </button>
                   )}
 
-                  <Link to={`/jobs/${app.job}`}>
+                  <Link to={`/jobs/${app.job_slug || app.job}`}>
                     <Button variant="outline" size="sm">
-                      View Job Post &rarr;
+                      View Job &rarr;
                     </Button>
                   </Link>
                 </div>
@@ -157,6 +149,12 @@ export const Applications = () => {
           </div>
         </div>
       )}
+
+      <ApplicationTimelineModal
+        isOpen={Boolean(timelineAppId)}
+        onClose={() => setTimelineAppId(null)}
+        applicationId={timelineAppId}
+      />
     </div>
   );
 };
