@@ -14,6 +14,8 @@ export const jobKeys = {
   list: (filters) => [...jobKeys.lists(), filters],
   detail: (slug) => [...jobKeys.all, 'detail', slug],
   saved: () => [...jobKeys.all, 'saved'],
+  alerts: () => [...jobKeys.all, 'alerts'],
+  recommended: () => [...jobKeys.all, 'recommended'],
   myPostings: () => [...jobKeys.all, 'my-postings'],
   categories: () => [...jobKeys.all, 'categories'],
 };
@@ -203,6 +205,82 @@ export function useCloseJobMutation() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: jobKeys.myPostings() });
       queryClient.invalidateQueries({ queryKey: jobKeys.lists() });
+    },
+  });
+}
+
+export function useJobAlertsQuery(enabled = true) {
+  return useQuery({
+    queryKey: jobKeys.alerts(),
+    queryFn: jobsApi.getJobAlerts,
+    enabled,
+  });
+}
+
+export function useCreateJobAlertMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => jobsApi.createJobAlert(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: jobKeys.alerts() });
+      toast.success('Job alert saved! Daily matching roles will be emailed to you.');
+    },
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to save job alert');
+    },
+  });
+}
+
+export function useUpdateJobAlertMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }) => jobsApi.updateJobAlert(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: jobKeys.alerts() });
+      toast.success('Job alert updated');
+    },
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to update job alert');
+    },
+  });
+}
+
+export function useDeleteJobAlertMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => jobsApi.deleteJobAlert(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: jobKeys.alerts() });
+      toast.success('Job alert deleted');
+    },
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to delete job alert');
+    },
+  });
+}
+
+export function useRecommendedJobsQuery(enabled = true) {
+  return useQuery({
+    queryKey: jobKeys.recommended(),
+    queryFn: jobsApi.getRecommendedJobs,
+    enabled,
+  });
+}
+
+export function useGenerateJobDescriptionMutation() {
+  return useMutation({
+    mutationFn: (payload) => jobsApi.generateJobDescription(payload),
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to generate job description');
+    },
+  });
+}
+
+export function useCheckJobQualityMutation() {
+  return useMutation({
+    mutationFn: (payload) => jobsApi.checkJobQuality(payload),
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to run quality check');
     },
   });
 }

@@ -5,6 +5,7 @@ import {
   History,
   Video,
   Eye,
+  Sparkles,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
@@ -13,6 +14,7 @@ import { StatusBadge } from '../common/Badge';
 import {
   useApplicationDetailQuery,
   useApplicationHistoryQuery,
+  useEvaluateApplicationAIMatchMutation,
   useUpdateApplicationStatusMutation,
 } from '../../hooks/useApplications';
 import toast from 'react-hot-toast';
@@ -28,6 +30,9 @@ export const ApplicantDetailModal = ({
   const [newStatus, setNewStatus] = useState('');
   const [notes, setNotes] = useState('');
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [aiEvaluation, setAiEvaluation] = useState(null);
+
+  const evaluateAIMatchMutation = useEvaluateApplicationAIMatchMutation();
 
   const { data: application, isLoading } = useApplicationDetailQuery(
     applicationId,
@@ -48,6 +53,20 @@ export const ApplicantDetailModal = ({
       setNewStatus(application.status);
     }
   }, [application?.status]);
+
+  useEffect(() => {
+    setAiEvaluation(null);
+  }, [applicationId]);
+
+  const handleRunAIEval = async () => {
+    if (!applicationId) return;
+    try {
+      const res = await evaluateAIMatchMutation.mutateAsync(applicationId);
+      setAiEvaluation(res);
+    } catch {
+      // handled by mutation
+    }
+  };
 
   const handleStatusChange = async (e) => {
     e.preventDefault();
@@ -110,6 +129,85 @@ export const ApplicantDetailModal = ({
               Schedule Interview
             </Button>
           </div>
+
+          {/* AI Match Score Breakdown */}
+          {(aiEvaluation || application.match_analysis) && (() => {
+            const match = aiEvaluation || application.match_analysis;
+            return (
+              <div className="p-4 rounded-2xl border border-wine-burgundy/25 bg-wine-tint/25 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-wine-burgundy" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-wine-deep">
+                      Candidate Fit Score: {match.score}% ({match.label})
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={Sparkles}
+                    isLoading={evaluateAIMatchMutation.isPending}
+                    onClick={handleRunAIEval}
+                  >
+                    {aiEvaluation ? 'Refresh AI Summary' : 'Analyze Fit with AI'}
+                  </Button>
+                </div>
+
+                {match.breakdown && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="p-2 rounded-lg bg-white border border-sand-border">
+                      <span className="text-ink-subtle block">Skills (50)</span>
+                      <span className="font-bold text-wine-deep">{match.breakdown.skills}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-sand-border">
+                      <span className="text-ink-subtle block">Location (20)</span>
+                      <span className="font-bold text-wine-deep">{match.breakdown.location}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-sand-border">
+                      <span className="text-ink-subtle block">Salary (20)</span>
+                      <span className="font-bold text-wine-deep">{match.breakdown.salary}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-sand-border">
+                      <span className="text-ink-subtle block">Experience (10)</span>
+                      <span className="font-bold text-wine-deep">{match.breakdown.experience}</span>
+                    </div>
+                  </div>
+                )}
+
+                {match.matched_skills?.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    {match.matched_skills.map((s) => (
+                      <span key={s} className="px-2 py-0.5 rounded-full bg-emerald-50 text-status-success border border-emerald-200 font-medium">
+                        ✓ {s}
+                      </span>
+                    ))}
+                    {match.missing_skills?.map((s) => (
+                      <span key={s} className="px-2 py-0.5 rounded-full bg-white text-ink-subtle border border-sand-border">
+                        Missing: {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {aiEvaluation?.summary && (
+                  <div className="p-3 rounded-xl bg-white border border-sand-border text-xs text-ink-charcoal space-y-1.5">
+                    <p>{aiEvaluation.summary}</p>
+                    {aiEvaluation.strengths?.length > 0 && (
+                      <p className="text-[11px] text-status-success">
+                        <strong>Strengths:</strong> {aiEvaluation.strengths.join(' · ')}
+                      </p>
+                    )}
+                    {aiEvaluation.gaps?.length > 0 && (
+                      <p className="text-[11px] text-amber-700">
+                        <strong>Gaps:</strong> {aiEvaluation.gaps.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Attached Resume */}
           <div className="space-y-2">

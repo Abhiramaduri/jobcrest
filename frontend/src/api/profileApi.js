@@ -89,6 +89,32 @@ export const profileApi = {
     const response = await axiosInstance.get('/skills/');
     return response.data;
   },
+
+  // Cover Letter Templates
+  getCoverLetterStarterTemplates: async () => {
+    const response = await axiosInstance.get('/jobseeker/cover-letters/starter/');
+    return response.data;
+  },
+
+  getCoverLetterTemplates: async () => {
+    const response = await axiosInstance.get('/jobseeker/cover-letters/');
+    return response.data;
+  },
+
+  createCoverLetterTemplate: async (payload) => {
+    const response = await axiosInstance.post('/jobseeker/cover-letters/', payload);
+    return response.data;
+  },
+
+  updateCoverLetterTemplate: async (id, payload) => {
+    const response = await axiosInstance.patch(`/jobseeker/cover-letters/${id}/`, payload);
+    return response.data;
+  },
+
+  deleteCoverLetterTemplate: async (id) => {
+    const response = await axiosInstance.delete(`/jobseeker/cover-letters/${id}/`);
+    return response.data;
+  },
 };
 
 export default profileApi;

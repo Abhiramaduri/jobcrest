@@ -353,6 +353,17 @@ SPECTACULAR_SETTINGS = {
 
 
 # ==========================================
+# AI Services (Grok / Groq Open-Source Models)
+# ==========================================
+GROK_API_KEY = config('GROK_API_KEY', default=config('GROQ_API_KEY', default=''))
+GROQ_API_KEY = config('GROQ_API_KEY', default=GROK_API_KEY)
+AI_PROVIDER = config('AI_PROVIDER', default='auto')
+AI_BASE_URL = config('AI_BASE_URL', default='')
+AI_MODEL = config('AI_MODEL', default='')
+AI_TIMEOUT_SECONDS = config('AI_TIMEOUT_SECONDS', default=15, cast=int)
+
+
+# ==========================================
 # Structured Logging
 # ==========================================
 LOG_LEVEL = config('LOG_LEVEL', default='INFO')

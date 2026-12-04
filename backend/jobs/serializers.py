@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from .models import JobCategory, Job, SavedJob, ContentReport
+from .models import JobCategory, Job, SavedJob, ContentReport, JobAlert
+from accounts.lookup import FlexibleUUIDRelatedField
 from accounts.models import Skill
 from accounts.serializers import SkillSerializer
 from companies.serializers import CompanyListSerializer
@@ -25,6 +26,19 @@ class JobListSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ('id', 'uuid')
 
+
+class RecommendedJobListSerializer(JobListSerializer):
+    match_score = serializers.IntegerField(source='_match_score', read_only=True, default=0)
+    match_reasons = serializers.ListField(
+        child=serializers.CharField(),
+        source='_match_reasons',
+        read_only=True,
+        default=list,
+    )
+
+    class Meta(JobListSerializer.Meta):
+        fields = JobListSerializer.Meta.fields + ('match_score', 'match_reasons')
+
 class JobDetailSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)
     company = CompanyListSerializer(read_only=True)
@@ -45,8 +59,9 @@ class JobDetailSerializer(serializers.ModelSerializer):
 
 class JobWriterSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)
-    skills_required = serializers.PrimaryKeyRelatedField(
-        source='skill_required', many=True, queryset=Skill.objects.all(), required=False
+    category = FlexibleUUIDRelatedField(model=JobCategory, required=False, allow_null=True)
+    skills_required = FlexibleUUIDRelatedField(
+        source='skill_required', model=Skill, many=True, required=False
     )
 
     class Meta:
@@ -110,3 +125,26 @@ class ContentReportCreateSerializer(serializers.ModelSerializer):
         else:
             raise serializers.ValidationError({"report_type": "report_type must be 'job' or 'company'."})
         return attrs
+
+
+class JobAlertSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source='uuid', read_only=True)
+    category = FlexibleUUIDRelatedField(model=JobCategory, required=False, allow_null=True)
+    category_name = serializers.CharField(source='category.name', read_only=True)
+    is_remote = serializers.BooleanField(required=False, allow_null=True, default=None)
+    is_active = serializers.BooleanField(required=False, default=True)
+
+    class Meta:
+        model = JobAlert
+        fields = (
+            'id', 'uuid', 'name', 'search', 'location', 'category', 'category_name',
+            'job_type', 'is_remote', 'salary_min', 'skills', 'frequency', 'is_active',
+            'last_sent_at', 'created_at', 'updated_at',
+        )
+        read_only_fields = ('id', 'uuid', 'category_name', 'last_sent_at', 'created_at', 'updated_at')
+
+    def validate_name(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError("Alert name is required.")
+        return cleaned

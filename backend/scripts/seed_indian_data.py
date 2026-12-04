@@ -1,11 +1,18 @@
 import os
+import sys
+from pathlib import Path
 import django
 from datetime import datetime, timedelta, date
 from django.utils import timezone
 from decimal import Decimal
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
-django.setup()
+if not django.apps.apps.ready:
+    django.setup()
 
 from accounts.models import User, JobSeekerProfile, Skill, JobSeekerSkill, Education, Experience
 from companies.models import Company, EmployerProfile

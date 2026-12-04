@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
 import {
   Calendar,
+  CalendarPlus,
   Clock,
+  Download,
   ExternalLink,
   AlertCircle,
 } from 'lucide-react';
@@ -9,6 +11,11 @@ import { useEmployerInterviewsQuery } from '../hooks/useApplications';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 import { ListRowSkeleton } from '../components/common/Skeleton';
+import {
+  downloadInterviewIcsFile,
+  getGoogleCalendarUrl,
+  getOutlookCalendarUrl,
+} from '../utils/calendarSync';
 
 export const EmployerInterviews = () => {
   const { data, isLoading, isError, refetch } = useEmployerInterviewsQuery(true);
@@ -75,7 +82,7 @@ export const EmployerInterviews = () => {
                   </div>
 
                   <h3 className="font-display text-lg font-bold text-ink-charcoal">
-                    Candidate Application #{iv.application}
+                    {iv.applicant_name ? `${iv.applicant_name} — ${iv.job_title || 'Interview'}` : `Candidate Application #${iv.application}`}
                   </h3>
 
                   <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
@@ -97,7 +104,7 @@ export const EmployerInterviews = () => {
                   )}
                 </div>
 
-                <div className="flex-shrink-0 self-end md:self-center">
+                <div className="flex flex-col items-end gap-2 flex-shrink-0 self-end md:self-center">
                   {iv.meeting_link ? (
                     <a
                       href={iv.meeting_link.startsWith('http') ? iv.meeting_link : `https://${iv.meeting_link}`}
@@ -111,6 +118,32 @@ export const EmployerInterviews = () => {
                   ) : (
                     <span className="text-xs text-ink-subtle italic">On-site meeting</span>
                   )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <a
+                      href={getGoogleCalendarUrl(iv)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                    >
+                      <CalendarPlus className="w-3 h-3 text-wine-burgundy" /> Google
+                    </a>
+                    <a
+                      href={getOutlookCalendarUrl(iv)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                    >
+                      <CalendarPlus className="w-3 h-3 text-wine-burgundy" /> Outlook
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => downloadInterviewIcsFile(iv)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                    >
+                      <Download className="w-3 h-3 text-wine-burgundy" /> .ICS
+                    </button>
+                  </div>
                 </div>
               </div>
             );

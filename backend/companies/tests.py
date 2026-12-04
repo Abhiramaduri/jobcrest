@@ -183,3 +183,101 @@ class CompanyAndEmployerTests(TestCase):
         self.assertTrue(
             Notification.objects.filter(user=self.emp_user, title__icontains="Rejected").exists()
         )
+
+    def test_company_reviews_crud_summary_and_helpful_votes(self):
+        """Job seekers can review companies, update/delete own reviews, and vote helpful; aggregates reflect cleanly."""
+        second_seeker = User.objects.create_user(
+            username="second_reviewer",
+            email="second_rev@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+
+        # Employer cannot submit review (IsJobSeeker)
+        self.client.force_authenticate(user=self.emp_user)
+        res_emp = self.client.post(
+            f"/api/v1/companies/{self.company.slug}/reviews/",
+            {"rating": 5, "title": "Self review", "pros": "All", "cons": "None"},
+            format="json",
+        )
+        self.assertEqual(res_emp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Jobseeker submits 5-star review
+        self.client.force_authenticate(user=self.seeker_user)
+        res_create = self.client.post(
+            f"/api/v1/companies/{self.company.slug}/reviews/",
+            {
+                "rating": 5,
+                "title": "Great engineering ownership",
+                "pros": "Strong mentorship and architecture standards.",
+                "cons": "Fast-paced sprint deadlines.",
+                "role_title": "Backend Engineer",
+                "employment_status": "current",
+                "is_recommended": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        rev_id = res_create.data["id"]
+
+        # Duplicate review by same user rejected cleanly
+        res_dup = self.client.post(
+            f"/api/v1/companies/{self.company.slug}/reviews/",
+            {"rating": 4, "title": "Another", "pros": "Good", "cons": "Busy"},
+            format="json",
+        )
+        self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Second seeker adds a 3-star review & marks first helpful
+        self.client.force_authenticate(user=second_seeker)
+        res_second = self.client.post(
+            f"/api/v1/companies/{self.company.slug}/reviews/",
+            {
+                "rating": 3,
+                "title": "Solid but intense",
+                "pros": "Smart peers",
+                "cons": "Long hours",
+                "employment_status": "former",
+                "is_recommended": False,
+            },
+            format="json",
+        )
+        self.assertEqual(res_second.status_code, status.HTTP_201_CREATED)
+
+        res_helpful = self.client.post(f"/api/v1/companies/{self.company.slug}/reviews/{rev_id}/helpful/")
+        self.assertEqual(res_helpful.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_helpful.data["helpful_count"], 1)
+
+        # Cannot edit another user's review
+        res_forbid_edit = self.client.patch(
+            f"/api/v1/companies/{self.company.slug}/reviews/{rev_id}/",
+            {"rating": 1},
+            format="json",
+        )
+        self.assertEqual(res_forbid_edit.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Public summary & company detail include accurate rating aggregates
+        self.client.force_authenticate(user=None)
+        res_reviews = self.client.get(f"/api/v1/companies/{self.company.slug}/reviews/")
+        self.assertEqual(res_reviews.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_reviews.data["summary"]["average_rating"], 4.0)
+        self.assertEqual(res_reviews.data["summary"]["reviews_count"], 2)
+        self.assertEqual(res_reviews.data["summary"]["recommend_percentage"], 50)
+
+        res_company = self.client.get(f"/api/v1/companies/{self.company.slug}/")
+        self.assertEqual(res_company.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_company.data["average_rating"], 4.0)
+        self.assertEqual(res_company.data["reviews_count"], 2)
+
+        # Author can edit and delete their review
+        self.client.force_authenticate(user=self.seeker_user)
+        res_edit = self.client.patch(
+            f"/api/v1/companies/{self.company.slug}/reviews/{rev_id}/",
+            {"rating": 4},
+            format="json",
+        )
+        self.assertEqual(res_edit.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_edit.data["rating"], 4)
+
+        res_del = self.client.delete(f"/api/v1/companies/{self.company.slug}/reviews/{rev_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)

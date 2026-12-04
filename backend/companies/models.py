@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.utils import timezone
 from django.utils.text import slugify
 from accounts.models import User
@@ -99,3 +100,40 @@ class EmployerProfile(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.company.name}"
+
+
+class CompanyReview(models.Model):
+    """Candidate and employee reviews with ratings, pros/cons, and helpful votes."""
+
+    EMPLOYMENT_STATUS_CHOICES = (
+        ('current', 'Current Employee'),
+        ('former', 'Former Employee'),
+        ('interviewed', 'Interview Candidate'),
+    )
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='reviews')
+    reviewer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='company_reviews')
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    title = models.CharField(max_length=150)
+    pros = models.TextField()
+    cons = models.TextField()
+    role_title = models.CharField(max_length=120, blank=True)
+    employment_status = models.CharField(
+        max_length=20,
+        choices=EMPLOYMENT_STATUS_CHOICES,
+        default='current',
+    )
+    is_recommended = models.BooleanField(default=True)
+    helpful_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('company', 'reviewer')
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.company.name} ({self.rating}/5) by {self.reviewer.username}"

@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Globe, Users, Sparkles } from 'lucide-react';
+import { Globe, Users, Sparkles, Star } from 'lucide-react';
 import Button from '../../common/Button';
+import CompanyVerificationBadge from '../../common/CompanyVerificationBadge';
 import { formatSalaryWithCurrency } from '../../../utils/currencies';
 
 export const JobSidebar = ({
@@ -70,10 +71,23 @@ export const JobSidebar = ({
             <div className="w-12 h-12 rounded-xl bg-sand-canvas border border-sand-border flex items-center justify-center font-display font-bold text-wine-deep text-lg">
               {(company.name || 'C')[0]}
             </div>
-            <div>
-              <h5 className="font-bold text-sm text-ink-charcoal">{company.name}</h5>
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h5 className="font-bold text-sm text-ink-charcoal">{company.name}</h5>
+                <CompanyVerificationBadge
+                  isVerified={company.is_verified}
+                  status={company.verification_status}
+                  variant="compact"
+                />
+              </div>
               {company.industry && (
                 <p className="text-xs text-ink-muted">{company.industry}</p>
+              )}
+              {company.reviews_count > 0 && (
+                <p className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                  <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                  {company.average_rating} ({company.reviews_count} review{company.reviews_count === 1 ? '' : 's'})
+                </p>
               )}
             </div>
           </div>
@@ -103,6 +117,14 @@ export const JobSidebar = ({
                   {company.website}
                 </a>
               </div>
+            )}
+            {company.slug && (
+              <Link
+                to={`/companies/${company.slug}`}
+                className="inline-block pt-1 text-xs font-bold text-wine-deep hover:text-wine-burgundy hover:underline"
+              >
+                View Company Profile & Reviews &rarr;
+              </Link>
             )}
           </div>
         </div>

@@ -1,13 +1,17 @@
 import React, { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Briefcase } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   useJobDetailQuery,
   useJobsQuery,
   useSavedJobsQuery,
   useToggleSaveJobMutation,
 } from '../hooks/useJobs';
+import { useProfileQuery } from '../hooks/useProfile';
+import { applicationKeys, useMyApplicationsQuery } from '../hooks/useApplications';
 import { useAuth } from '../context/AuthContext';
+import applicationsApi from '../api/applicationsApi';
 import Button from '../components/common/Button';
 import ApplyModal from '../components/jobs/ApplyModal';
 import ReportModal from '../components/common/ReportModal';
@@ -20,10 +24,12 @@ import toast from 'react-hot-toast';
 export const JobDetail = () => {
   const { slug } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { isAuthenticated, isJobSeeker } = useAuth();
 
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [isOneClickApplying, setIsOneClickApplying] = useState(false);
 
   const { data: job, isLoading } = useJobDetailQuery(slug);
   const { data: categorySimilarData } = useJobsQuery(
@@ -31,6 +37,12 @@ export const JobDetail = () => {
   );
   const { data: fallbackJobsData } = useJobsQuery({ page_size: 12 });
   const { data: savedData } = useSavedJobsQuery(
+    Boolean(isAuthenticated && isJobSeeker)
+  );
+  const { data: seekerProfile } = useProfileQuery(
+    Boolean(isAuthenticated && isJobSeeker)
+  );
+  const { data: myApplicationsData } = useMyApplicationsQuery(
     Boolean(isAuthenticated && isJobSeeker)
   );
   const toggleSaveMutation = useToggleSaveJobMutation();
@@ -80,6 +92,42 @@ export const JobDetail = () => {
     const list = Array.isArray(savedData) ? savedData : savedData.results || [];
     return list.some((item) => item.job?.slug === job.slug);
   }, [savedData, job?.slug]);
+
+  const hasApplied = useMemo(() => {
+    if (!job || !myApplicationsData) return false;
+    const list = Array.isArray(myApplicationsData)
+      ? myApplicationsData
+      : myApplicationsData.results || [];
+    return list.some(
+      (app) => app.job_slug === job.slug || String(app.job) === String(job.id)
+    );
+  }, [myApplicationsData, job]);
+
+  const canOneClickApply = Boolean(
+    isAuthenticated && isJobSeeker && seekerProfile?.resume && !hasApplied
+  );
+
+  const handleOneClickApply = async () => {
+    if (!job?.id) return;
+    setIsOneClickApplying(true);
+    try {
+      await applicationsApi.applyToJob({
+        job: job.id,
+        use_profile_resume: true,
+      });
+      await queryClient.invalidateQueries({ queryKey: applicationKeys.myList() });
+      toast.success(`1-Click Application submitted for ${job.title}!`);
+    } catch (err) {
+      const detail =
+        err?.response?.data?.non_field_errors?.[0] ||
+        err?.response?.data?.detail ||
+        err?.response?.data?.resume?.[0] ||
+        'Unable to submit 1-click application.';
+      toast.error(detail);
+    } finally {
+      setIsOneClickApplying(false);
+    }
+  };
 
   const handleToggleSave = () => {
     if (!isAuthenticated) {
@@ -159,9 +207,13 @@ export const JobDetail = () => {
         job={job}
         company={company}
         isSaved={isSaved}
+        hasApplied={hasApplied}
+        canOneClickApply={canOneClickApply}
+        isOneClickApplying={isOneClickApplying}
         onShare={handleShare}
         onToggleSave={handleToggleSave}
         onReport={() => setIsReportModalOpen(true)}
+        onOneClickApply={handleOneClickApply}
         onApply={handleApplyClick}
       />
 

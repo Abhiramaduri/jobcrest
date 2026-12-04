@@ -28,7 +28,16 @@ from django.db.models import Q
 from django.core.mail import send_mail
 from django.conf import settings as django_settings
 from django.core.files.storage import default_storage
-from .models import User, JobSeekerProfile, Skill, JobSeekerSkill, Education, Experience, OTPVerification
+from .models import (
+    CoverLetterTemplate,
+    Education,
+    Experience,
+    JobSeekerProfile,
+    JobSeekerSkill,
+    OTPVerification,
+    Skill,
+    User,
+)
 from .resume_security import verify_signed_resume_token
 from .validators import validate_resume_file
 from .lookup import get_object_by_uuid_or_id
@@ -47,8 +56,14 @@ from .tasks import parse_resume_skills_task
 from rest_framework import status
 
 from .serializers import (
-    RegisterSerializer, UserSerializer, JobSeekerProfileSerializer,
-    SkillSerializer, JobSeekerSkillSerializer, EducationSerializer, ExperienceSerializer
+    CoverLetterTemplateSerializer,
+    EducationSerializer,
+    ExperienceSerializer,
+    JobSeekerProfileSerializer,
+    JobSeekerSkillSerializer,
+    RegisterSerializer,
+    SkillSerializer,
+    UserSerializer,
 )
 from .permissions import IsCandidateProfileViewer, IsJobSeeker, IsPlatformAdmin
 
@@ -513,8 +528,13 @@ def jobseeker_resume_upload_view(request):
 
     profile.resume = resume_file
     profile.save()
-    parse_resume_skills_task.delay(profile.pk)
-    return Response(JobSeekerProfileSerializer(profile, context={'request': request}).data)
+    async_res = parse_resume_skills_task.delay(profile.pk)
+    profile.refresh_from_db()
+    payload = JobSeekerProfileSerializer(profile, context={'request': request}).data
+    parsed_result = getattr(async_res, 'result', None)
+    if isinstance(parsed_result, dict):
+        payload['parsed_profile_updates'] = parsed_result
+    return Response(payload)
 
 
 @api_view(['GET'])
@@ -672,6 +692,101 @@ def skill_delete_view(request, pk):
 @permission_classes([AllowAny])
 def all_skills_list_view(request):
     return Response(SkillSerializer(Skill.objects.all(), many=True).data)
+
+
+# ─────────────────────────────────────────────────────────
+# COVER LETTER TEMPLATES
+# ─────────────────────────────────────────────────────────
+
+STARTER_COVER_LETTER_TEMPLATES = [
+    {
+        'key': 'engineering_impact',
+        'title': 'Engineering & Technical Impact',
+        'category': 'engineering',
+        'content': (
+            "Dear Hiring Team at {{company_name}},\n\n"
+            "I am excited to apply for the {{job_title}} position. With hands-on expertise in {{skills}}, "
+            "I have designed, scaled, and shipped production systems focused on reliability, performance, "
+            "and developer velocity.\n\n"
+            "I would welcome the opportunity to bring this engineering rigor to {{company_name}} and discuss how "
+            "my background aligns with your roadmap.\n\n"
+            "Best regards,\n{{full_name}}"
+        ),
+    },
+    {
+        'key': 'product_leadership',
+        'title': 'Product & Cross-Functional Ownership',
+        'category': 'product',
+        'content': (
+            "Dear {{company_name}} Recruiting Team,\n\n"
+            "I am writing to express strong interest in the {{job_title}} role at {{company_name}}. "
+            "Throughout my career, I have partnered closely with engineering, design, and business stakeholders "
+            "to turn ambiguous user problems into measurable product outcomes.\n\n"
+            "My core strengths in {{skills}} equip me to hit the ground running and contribute immediately.\n\n"
+            "Sincerely,\n{{full_name}}"
+        ),
+    },
+    {
+        'key': 'concise_pitch',
+        'title': 'Concise Executive Pitch',
+        'category': 'general',
+        'content': (
+            "Hi {{company_name}} Hiring Team,\n\n"
+            "I am applying for {{job_title}}. My background spans {{skills}}, with a strong track record of "
+            "delivering high-impact results in fast-moving teams. Please find my attached resume for details—I "
+            "look forward to connecting.\n\n"
+            "Warm regards,\n{{full_name}}"
+        ),
+    },
+]
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def starter_cover_letter_templates_view(request):
+    """Returns curated reusable starter cover letter templates."""
+    return Response(STARTER_COVER_LETTER_TEMPLATES)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated, IsJobSeeker])
+def cover_letter_templates_list_create_view(request):
+    """Job seeker: list personal saved cover letter templates or create a new template."""
+    profile = get_object_or_404(JobSeekerProfile, user=request.user)
+    if request.method == 'GET':
+        templates = CoverLetterTemplate.objects.filter(jobseeker=profile)
+        return Response(CoverLetterTemplateSerializer(templates, many=True).data)
+
+    serializer = CoverLetterTemplateSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    if serializer.validated_data.get('is_default'):
+        CoverLetterTemplate.objects.filter(jobseeker=profile, is_default=True).update(is_default=False)
+    template = serializer.save(jobseeker=profile)
+    return Response(CoverLetterTemplateSerializer(template).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated, IsJobSeeker])
+def cover_letter_template_detail_view(request, pk):
+    """Job seeker: retrieve, edit, or delete one of their saved cover letter templates."""
+    profile = get_object_or_404(JobSeekerProfile, user=request.user)
+    template = get_object_by_uuid_or_id(
+        CoverLetterTemplate.objects.filter(jobseeker=profile),
+        pk,
+    )
+    if request.method == 'GET':
+        return Response(CoverLetterTemplateSerializer(template).data)
+    if request.method == 'DELETE':
+        template.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    partial = request.method == 'PATCH'
+    serializer = CoverLetterTemplateSerializer(template, data=request.data, partial=partial)
+    serializer.is_valid(raise_exception=True)
+    if serializer.validated_data.get('is_default'):
+        CoverLetterTemplate.objects.filter(jobseeker=profile, is_default=True).exclude(pk=template.pk).update(is_default=False)
+    serializer.save()
+    return Response(serializer.data)
 
 
 # ─────────────────────────────────────────────────────────

@@ -602,3 +602,289 @@ class APIStructureDocsAndErrorEnvelopeTests(TestCase):
         self.assertEqual(res.data["results"][0]["slug"], "k8s-arch")
 
 
+class JobAlertSubscriptionAndDigestTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.seeker_user = User.objects.create_user(
+            username="alert_seeker",
+            email="alert_seeker@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.seeker_profile = JobSeekerProfile.objects.create(
+            user=self.seeker_user,
+            full_name="Alert Seeker",
+        )
+        self.emp_user = User.objects.create_user(
+            username="alert_emp",
+            email="alert_emp@example.com",
+            password="StrongPassword123!",
+            user_type="employer",
+        )
+        self.company = Company.objects.create(
+            name="AlertCorp",
+            slug="alertcorp",
+            created_by=self.emp_user,
+            is_verified=True,
+        )
+        self.emp_profile = EmployerProfile.objects.create(
+            user=self.emp_user,
+            company=self.company,
+        )
+        self.cat = JobCategory.objects.create(name="Backend Engineering", slug="backend-eng")
+        self.matching_job = Job.objects.create(
+            title="Senior Django Architect",
+            slug="senior-django-arch",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.cat,
+            description="Scale Python microservices.",
+            responsibilities="Build APIs",
+            job_type="full-time",
+            location="Bengaluru",
+            is_remote=True,
+            status="published",
+        )
+        self.non_matching_job = Job.objects.create(
+            title="Sales Executive",
+            slug="sales-exec",
+            company=self.company,
+            posted_by=self.emp_profile,
+            description="Drive B2B revenue.",
+            responsibilities="Close deals",
+            job_type="full-time",
+            location="Mumbai",
+            is_remote=False,
+            status="published",
+        )
+
+    def test_job_alert_crud_and_daily_email_digest(self):
+        """Job seekers can create/update/delete alerts and receive matching daily digests."""
+        from django.core import mail
+        from jobs.tasks import send_daily_job_alerts
+
+        self.client.force_authenticate(user=self.seeker_user)
+        res_create = self.client.post(
+            "/api/v1/jobs/alerts/",
+            {
+                "name": "Remote Django Roles",
+                "search": "Django",
+                "category": str(self.cat.uuid),
+                "is_remote": True,
+                "frequency": "daily",
+            },
+            format="json",
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res_create.data["is_active"])
+        alert_id = res_create.data["id"]
+
+        res_list = self.client.get("/api/v1/jobs/alerts/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 1)
+        self.assertEqual(res_list.data[0]["category_name"], "Backend Engineering")
+
+        # Category UUID filter works on /api/v1/jobs/
+        res_cat_filter = self.client.get(f"/api/v1/jobs/?category={self.cat.uuid}")
+        self.assertEqual(res_cat_filter.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_cat_filter.data["count"], 1)
+
+        # Daily digest email sends once per cooldown interval
+        mail.outbox.clear()
+        sent = send_daily_job_alerts()
+        self.assertEqual(sent, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Senior Django Architect", mail.outbox[0].body)
+        self.assertNotIn("Sales Executive", mail.outbox[0].body)
+
+        # Second run inside 24h window skips without force=True
+        self.assertEqual(send_daily_job_alerts(), 0)
+
+        # Pause & delete alert
+        res_patch = self.client.patch(f"/api/v1/jobs/alerts/{alert_id}/", {"is_active": False})
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_patch.data["is_active"])
+
+        res_del = self.client.delete(f"/api/v1/jobs/alerts/{alert_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+
+
+class SmartRecommendationsAndAIGuardTests(TestCase):
+    def setUp(self):
+        from accounts.models import JobSeekerSkill
+
+        self.client = APIClient()
+        self.emp_user = User.objects.create_user(
+            username="smart_emp",
+            email="smart_emp@example.com",
+            password="StrongPassword123!",
+            user_type="employer",
+        )
+        self.company = Company.objects.create(
+            name="SmartTech",
+            slug="smarttech",
+            created_by=self.emp_user,
+            is_verified=True,
+        )
+        self.emp_profile = EmployerProfile.objects.create(
+            user=self.emp_user,
+            company=self.company,
+        )
+        self.cat = JobCategory.objects.create(name="AI & Backend", slug="ai-backend")
+
+        # Create 7 skills so we prove recommendations do NOT ignore skills past index 5
+        self.skills = [Skill.objects.create(name=n) for n in [
+            "Skill1", "Skill2", "Skill3", "Skill4", "Skill5", "Python", "Kubernetes"
+        ]]
+
+        self.seeker_user = User.objects.create_user(
+            username="smart_seeker",
+            email="smart_seeker@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.seeker_profile = JobSeekerProfile.objects.create(
+            user=self.seeker_user,
+            full_name="Smart Candidate",
+            location="Bengaluru",
+            experience_years=6,
+            expected_ctc=Decimal("2500000.00"),
+        )
+        for sk in self.skills:
+            JobSeekerSkill.objects.create(jobseeker=self.seeker_profile, skill=sk, proficiency="expert")
+
+        self.best_job = Job.objects.create(
+            title="Staff Python Kubernetes Architect",
+            slug="staff-python-k8s",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.cat,
+            description="Lead distributed Python and Kubernetes systems.",
+            responsibilities="Design architecture.",
+            job_type="full-time",
+            location="Bengaluru",
+            is_remote=True,
+            experience_min=4,
+            experience_max=8,
+            salary_min=Decimal("2200000.00"),
+            salary_max=Decimal("3200000.00"),
+            status="published",
+        )
+        self.best_job.skill_required.set([self.skills[5], self.skills[6]])
+
+        self.weak_job = Job.objects.create(
+            title="Junior Entry Support",
+            slug="junior-entry-support",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.cat,
+            description="Support desk operations.",
+            responsibilities="Answer tickets.",
+            job_type="full-time",
+            location="Kolkata",
+            is_remote=False,
+            experience_min=0,
+            experience_max=1,
+            salary_min=Decimal("300000.00"),
+            salary_max=Decimal("500000.00"),
+            status="published",
+        )
+        other_skill = Skill.objects.create(name="COBOL")
+        self.weak_job.skill_required.set([other_skill])
+
+    def test_multi_factor_recommendations_rank_skill_location_salary_fit(self):
+        """Recommendations score skill overlap (beyond first 5), location, salary, and experience."""
+        self.client.force_authenticate(user=self.seeker_user)
+        res = self.client.get("/api/v1/jobs/recommended/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res.data), 2)
+        self.assertEqual(res.data[0]["slug"], self.best_job.slug)
+        self.assertGreater(res.data[0]["match_score"], res.data[1]["match_score"])
+        self.assertTrue(len(res.data[0]["match_reasons"]) >= 1)
+
+    def test_ai_job_description_generator_and_llm_mock(self):
+        """AI JD generator returns structured description/responsibilities/requirements with fallback & Grok/Groq support."""
+        from unittest.mock import patch
+
+        self.client.force_authenticate(user=self.emp_user)
+        res_fallback = self.client.post(
+            "/api/v1/jobs/ai/generate-description/",
+            {
+                "title": "Senior Backend Engineer",
+                "category": str(self.cat.uuid),
+                "location": "Bengaluru",
+                "skills_required": [str(self.skills[5].uuid)],
+            },
+            format="json",
+        )
+        self.assertEqual(res_fallback.status_code, status.HTTP_200_OK)
+        self.assertIn("Senior Backend Engineer", res_fallback.data["description"])
+        self.assertTrue(bool(res_fallback.data["responsibilities"]))
+        self.assertTrue(bool(res_fallback.data["requirements"]))
+
+        with patch(
+            "config.ai_service._call_grok_json",
+            return_value=(
+                {
+                    "description": "Grok-crafted role summary.",
+                    "responsibilities": "- Build resilient APIs.",
+                    "requirements": "- 5+ years Python.",
+                },
+                {"used_llm": True, "provider": "groq-opensource", "model": "llama-3.3-70b-versatile"},
+            ),
+        ):
+            res_llm = self.client.post(
+                "/api/v1/jobs/ai/generate-description/",
+                {"title": "AI Infrastructure Lead"},
+                format="json",
+            )
+            self.assertEqual(res_llm.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_llm.data["description"], "Grok-crafted role summary.")
+            self.assertTrue(res_llm.data["ai_meta"]["used_llm"])
+
+    def test_duplicate_and_spam_detection_blocks_bad_postings(self):
+        """Spam/scam jobs and near-identical company duplicates are flagged and blocked cleanly."""
+        self.client.force_authenticate(user=self.emp_user)
+
+        # Quality preflight detects duplicate against existing active job
+        res_dup_check = self.client.post(
+            "/api/v1/jobs/ai/check-quality/",
+            {"title": "Staff Python Kubernetes Architect", "description": "Lead distributed Python and Kubernetes systems."},
+            format="json",
+        )
+        self.assertEqual(res_dup_check.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_dup_check.data["is_duplicate"])
+
+        # Duplicate creation blocked without allow_duplicate=True
+        res_dup_post = self.client.post(
+            "/api/v1/jobs/",
+            {
+                "title": "Staff Python Kubernetes Architect",
+                "description": "Lead distributed Python and Kubernetes systems.",
+                "responsibilities": "Design architecture.",
+                "job_type": "full-time",
+                "status": "published",
+            },
+            format="json",
+        )
+        self.assertEqual(res_dup_post.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(res_dup_post.data["quality_report"]["is_duplicate"])
+
+        # Spam creation blocked unconditionally
+        res_spam = self.client.post(
+            "/api/v1/jobs/",
+            {
+                "title": "WORK FROM HOME DATA ENTRY NOW",
+                "description": "Earn Rs 50000 per week from home! Pay Rs 999 registration fee to apply.",
+                "responsibilities": "WhatsApp only us on bit.ly/scamlink.",
+                "job_type": "part-time",
+                "status": "published",
+            },
+            format="json",
+        )
+        self.assertEqual(res_spam.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(res_spam.data["quality_report"]["is_spam"])
+
+
+
+

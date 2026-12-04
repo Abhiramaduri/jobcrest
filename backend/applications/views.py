@@ -1,5 +1,6 @@
 import uuid
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
@@ -17,7 +18,9 @@ from accounts.permissions import (
     IsJobSeeker,
 )
 from companies.models import EmployerProfile
+from config.ai_service import compute_candidate_job_match, generate_applicant_ai_evaluation
 from jobs.models import Job
+from notifications.emails import build_interview_ics
 from notifications.tasks import send_interview_invite_email_task
 from .models import Application, ApplicationStatusHistory, Interview
 from .serializers import (
@@ -43,7 +46,10 @@ class ApplicationApplyView(generics.CreateAPIView):
         profile = get_object_or_404(JobSeekerProfile, user=request.user)
         try:
             with transaction.atomic():
-                application = serializer.save(applicant=profile)
+                extra_kwargs = {'applicant': profile}
+                if not serializer.validated_data.get('resume') and profile.resume:
+                    extra_kwargs['resume'] = profile.resume.name
+                application = serializer.save(**extra_kwargs)
         except IntegrityError:
             return Response(
                 {'detail': 'You have already applied to this job.'},
@@ -205,8 +211,24 @@ class ApplicationsByJobView(generics.ListAPIView):
         return (
             Application.objects.filter(job=job, job__posted_by=employer_profile)
             .select_related('job', 'job__company', 'applicant')
+            .prefetch_related('applicant__skills__skill', 'job__skill_required')
             .order_by('-applied_at')
         )
+
+
+class ApplicationAIMatchView(generics.GenericAPIView):
+    """Employer-only: generates AI match evaluation (score, strengths, gaps, summary) for an applicant."""
+
+    permission_classes = [IsAuthenticated, IsEmployer, IsApplicationEmployer]
+    queryset = Application.objects.select_related(
+        'job__company', 'job__posted_by__user', 'applicant__user'
+    ).prefetch_related('applicant__skills__skill', 'job__skill_required')
+
+    def post(self, request, *args, **kwargs):
+        application = get_object_by_uuid_or_id(self.get_queryset(), self.kwargs['pk'])
+        self.check_object_permissions(request, application)
+        evaluation = generate_applicant_ai_evaluation(application)
+        return Response(evaluation, status=status.HTTP_200_OK)
 
 
 class InterviewCreateView(generics.CreateAPIView):
@@ -324,13 +346,34 @@ class EmployerInterviewsListView(generics.ListAPIView):
         )
 
 
+class InterviewICSDownloadView(generics.GenericAPIView):
+    """Downloads an RFC 5545 .ics calendar file for an interview participant."""
+
+    permission_classes = [IsAuthenticated, IsInterviewParticipant]
+    queryset = Interview.objects.select_related(
+        'application__job__company',
+        'application__job__posted_by__user',
+        'application__applicant__user',
+    )
+
+    def get(self, request, *args, **kwargs):
+        interview = get_object_by_uuid_or_id(self.get_queryset(), self.kwargs['pk'])
+        self.check_object_permissions(request, interview)
+        ics_content = build_interview_ics(interview)
+        response = HttpResponse(ics_content, content_type='text/calendar; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="jobcrest-interview-{interview.uuid}.ics"'
+        return response
+
+
 apply_to_job_view = ApplicationApplyView.as_view()
 my_application_view = MyApplicationsListView.as_view()
 application_detail_view = ApplicationDetailWithdrawView.as_view()
 application_status_update_view = ApplicationStatusUpdateView.as_view()
 application_history_view = ApplicationHistoryView.as_view()
 applications_by_job_view = ApplicationsByJobView.as_view()
+application_ai_match_view = ApplicationAIMatchView.as_view()
 interview_create_view = InterviewCreateView.as_view()
 interview_detail_view = InterviewDetailView.as_view()
+interview_ics_view = InterviewICSDownloadView.as_view()
 my_interviews_view = MyInterviewsListView.as_view()
 employer_interviews_view = EmployerInterviewsListView.as_view()

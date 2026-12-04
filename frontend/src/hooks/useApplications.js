@@ -166,3 +166,12 @@ export function useMyInterviewsQuery(enabled = true) {
     enabled,
   });
 }
+
+export function useEvaluateApplicationAIMatchMutation() {
+  return useMutation({
+    mutationFn: (appId) => applicationsApi.evaluateApplicationAIMatch(appId),
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to run AI candidate evaluation');
+    },
+  });
+}

@@ -50,6 +50,32 @@ export const companyApi = {
     const response = await axiosInstance.patch(`/companies/${slug}/verify/`, { action, notes });
     return response.data;
   },
+
+  // Company Reviews
+  getCompanyReviews: async (slug) => {
+    const response = await axiosInstance.get(`/companies/${slug}/reviews/`);
+    return response.data;
+  },
+
+  createCompanyReview: async (slug, payload) => {
+    const response = await axiosInstance.post(`/companies/${slug}/reviews/`, payload);
+    return response.data;
+  },
+
+  updateCompanyReview: async (slug, reviewId, payload) => {
+    const response = await axiosInstance.patch(`/companies/${slug}/reviews/${reviewId}/`, payload);
+    return response.data;
+  },
+
+  deleteCompanyReview: async (slug, reviewId) => {
+    const response = await axiosInstance.delete(`/companies/${slug}/reviews/${reviewId}/`);
+    return response.data;
+  },
+
+  markReviewHelpful: async (slug, reviewId) => {
+    const response = await axiosInstance.post(`/companies/${slug}/reviews/${reviewId}/helpful/`);
+    return response.data;
+  },
 };
 
 export default companyApi;

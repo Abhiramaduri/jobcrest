@@ -1,19 +1,36 @@
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.permissions import IsCompanyOwnerOrReadOnly, IsEmployer, IsPlatformAdmin
+from accounts.lookup import get_object_by_uuid_or_id
+from accounts.permissions import IsCompanyOwnerOrReadOnly, IsEmployer, IsJobSeeker, IsPlatformAdmin
 from notifications.services import create_notification
-from .models import Company, EmployerProfile
-from .serializers import CompanyListSerializer, CompanySerializer, EmployerProfileSerializer
+from .models import Company, CompanyReview, EmployerProfile
+from .serializers import (
+    CompanyListSerializer,
+    CompanyReviewSerializer,
+    CompanySerializer,
+    EmployerProfileSerializer,
+)
+
+
+def _annotated_companies_qs():
+    return Company.objects.annotate(
+        _avg_rating=Avg('reviews__rating'),
+        _reviews_count=Count('reviews', distinct=True),
+        _recommended_count=Count('reviews', filter=Q(reviews__is_recommended=True), distinct=True),
+    )
 
 
 class CompanyListCreateView(generics.ListCreateAPIView):
     """Lists all companies publicly or creates a new company for an employer."""
 
-    queryset = Company.objects.all().order_by('-created_at')
+    queryset = _annotated_companies_qs().order_by('-is_verified', '-created_at')
     serializer_class = CompanyListSerializer
     pagination_class = None
 
@@ -41,7 +58,7 @@ class CompanyListCreateView(generics.ListCreateAPIView):
 class CompanyDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Retrieves a company publicly or updates/deletes it (owner only)."""
 
-    queryset = Company.objects.select_related('created_by')
+    queryset = _annotated_companies_qs().select_related('created_by')
     serializer_class = CompanySerializer
     lookup_field = 'slug'
     permission_classes = [IsCompanyOwnerOrReadOnly]
@@ -141,3 +158,113 @@ def company_verify_view(request, slug):
 
 company_list_create_view = CompanyListCreateView.as_view()
 company_detail_view = CompanyDetailView.as_view()
+
+
+class CompanyReviewListCreateView(generics.GenericAPIView):
+    """Lists public reviews & rating summary for a company, or lets job seekers submit a review."""
+
+    serializer_class = CompanyReviewSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), IsJobSeeker()]
+        return [AllowAny()]
+
+    def get(self, request, slug):
+        company = get_object_or_404(Company, slug=slug)
+        reviews = CompanyReview.objects.filter(company=company).select_related('reviewer', 'company')
+
+        agg = reviews.aggregate(
+            avg=Avg('rating'),
+            cnt=Count('id'),
+            rec=Count('id', filter=Q(is_recommended=True)),
+        )
+        total = agg['cnt'] or 0
+        distribution = {str(star): 0 for star in range(1, 6)}
+        for row in reviews.values('rating').annotate(c=Count('id')):
+            distribution[str(row['rating'])] = row['c']
+
+        summary = {
+            'average_rating': round(float(agg['avg']), 1) if agg['avg'] is not None else None,
+            'reviews_count': total,
+            'recommend_percentage': round(((agg['rec'] or 0) / total) * 100) if total else None,
+            'distribution': distribution,
+        }
+        serialized = CompanyReviewSerializer(reviews, many=True, context={'request': request}).data
+        return Response({'summary': summary, 'results': serialized}, status=status.HTTP_200_OK)
+
+    def post(self, request, slug):
+        company = get_object_or_404(Company, slug=slug)
+        if company.created_by_id == request.user.id:
+            return Response(
+                {"detail": "You cannot review your own company."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if CompanyReview.objects.filter(company=company, reviewer=request.user).exists():
+            return Response(
+                {"detail": "You have already reviewed this company. You can edit your existing review."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = self.get_serializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                review = serializer.save(company=company, reviewer=request.user)
+        except IntegrityError:
+            return Response(
+                {"detail": "You have already reviewed this company. You can edit your existing review."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            CompanyReviewSerializer(review, context={'request': request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def company_review_detail_view(request, slug, pk):
+    """Reviewer (or admin) can edit or delete their company review."""
+    company = get_object_or_404(Company, slug=slug)
+    review = get_object_by_uuid_or_id(
+        CompanyReview.objects.filter(company=company).select_related('reviewer', 'company'),
+        pk,
+    )
+    is_admin = request.user.is_staff or request.user.is_superuser or getattr(request.user, 'user_type', '') == 'admin'
+    if review.reviewer_id != request.user.id and not is_admin:
+        return Response(
+            {"detail": "You do not have permission to modify this review."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if request.method == 'DELETE':
+        review.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    serializer = CompanyReviewSerializer(
+        review,
+        data=request.data,
+        partial=True,
+        context={'request': request},
+    )
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def company_review_helpful_view(request, slug, pk):
+    """Marks a review helpful (deduplicated per user via cache)."""
+    company = get_object_or_404(Company, slug=slug)
+    review = get_object_by_uuid_or_id(CompanyReview.objects.filter(company=company), pk)
+    cache_key = f"review_helpful:{review.pk}:{request.user.pk}"
+    if cache.add(cache_key, True, timeout=86400 * 30):
+        CompanyReview.objects.filter(pk=review.pk).update(helpful_count=F('helpful_count') + 1)
+        review.refresh_from_db(fields=['helpful_count'])
+    return Response({'helpful_count': review.helpful_count}, status=status.HTTP_200_OK)
+
+
+company_review_list_create_view = CompanyReviewListCreateView.as_view()

@@ -1,6 +1,7 @@
-import React from 'react';
-import { Calendar } from 'lucide-react';
+import React, { useState } from 'react';
+import { Calendar, Sparkles } from 'lucide-react';
 import Input from '../../common/Input';
+import Button from '../../common/Button';
 
 export const JobDetailsSection = ({
   register,
@@ -8,7 +9,11 @@ export const JobDetailsSection = ({
   allSkills,
   selectedSkills,
   onToggleSkill,
+  onGenerateAI,
+  isGeneratingAI = false,
 }) => {
+  const [aiNotes, setAiNotes] = useState('');
+
   return (
     <div className="space-y-6">
       {/* Application Deadline */}
@@ -46,6 +51,40 @@ export const JobDetailsSection = ({
           })}
         </div>
       </div>
+
+      {/* AI Job Description Writer Bar */}
+      {onGenerateAI && (
+        <div className="p-4 rounded-2xl border border-wine-burgundy/25 bg-wine-tint/35 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-wine-deep flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-wine-burgundy" /> AI Job Description Writer (Grok / Open-Source LLM)
+              </h4>
+              <p className="text-[11px] text-ink-muted mt-0.5">
+                Auto-draft Role Summary, Responsibilities, and Requirements from your title, location, and selected skills.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              icon={Sparkles}
+              isLoading={isGeneratingAI}
+              onClick={() => onGenerateAI(aiNotes)}
+              className="flex-shrink-0"
+            >
+              Generate with AI
+            </Button>
+          </div>
+          <input
+            type="text"
+            value={aiNotes}
+            onChange={(e) => setAiNotes(e.target.value)}
+            placeholder="Optional AI focus notes (e.g. 'owning payments ledger latency, mentoring 4 engineers, equity perks')"
+            className="w-full bg-white border border-sand-border rounded-xl px-3.5 py-2 text-xs text-ink-charcoal placeholder:text-ink-subtle focus:outline-none focus:border-wine-deep"
+          />
+        </div>
+      )}
 
       {/* Role Overview */}
       <div className="space-y-1.5">

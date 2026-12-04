@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
 import {
   Calendar,
+  CalendarPlus,
   Clock,
+  Download,
   Video,
   MapPin,
   Phone,
@@ -12,6 +14,11 @@ import { useMyInterviewsQuery } from '../hooks/useApplications';
 import Button from '../components/common/Button';
 import Badge from '../components/common/Badge';
 import { ListRowSkeleton } from '../components/common/Skeleton';
+import {
+  downloadInterviewIcsFile,
+  getGoogleCalendarUrl,
+  getOutlookCalendarUrl,
+} from '../utils/calendarSync';
 
 export const Interviews = () => {
   const { data, isLoading, isError, refetch } = useMyInterviewsQuery(true);
@@ -39,7 +46,7 @@ export const Interviews = () => {
           Interview Schedule
         </h1>
         <p className="text-xs sm:text-sm text-ink-muted mt-1">
-          Upcoming virtual meets, panel discussions, and technical evaluations
+          Upcoming virtual meets, panel discussions, and one-click calendar sync
         </p>
       </div>
 
@@ -71,11 +78,13 @@ export const Interviews = () => {
             const Icon = getModeIcon(iv.mode);
             const dateObj = new Date(iv.scheduled_at);
             const isPast = dateObj < new Date();
+            const googleUrl = getGoogleCalendarUrl(iv);
+            const outlookUrl = getOutlookCalendarUrl(iv);
 
             return (
               <div
                 key={iv.id}
-                className="bg-white border border-sand-border rounded-2xl p-6 shadow-wine-sm flex flex-col md:flex-row md:items-center justify-between gap-6 hover:border-wine-burgundy/50 transition-all"
+                className="bg-white border border-sand-border rounded-2xl p-6 shadow-wine-sm flex flex-col lg:flex-row lg:items-center justify-between gap-6 hover:border-wine-burgundy/50 transition-all"
               >
                 <div className="flex items-start gap-4">
                   <div className="w-12 h-12 rounded-xl bg-wine-tint text-wine-deep flex items-center justify-center flex-shrink-0">
@@ -85,7 +94,7 @@ export const Interviews = () => {
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2">
                       <Badge variant="default" size="sm">
-                        <span className="capitalize">{iv.mode || 'Virtual'} Session</span>
+                        <span className="capitalize">{(iv.mode || 'Virtual').replace('_', ' ')} Session</span>
                       </Badge>
                       {isPast ? (
                         <Badge variant="sand" size="sm">Completed</Badge>
@@ -95,8 +104,13 @@ export const Interviews = () => {
                     </div>
 
                     <h3 className="font-display text-lg font-bold text-ink-charcoal">
-                      Application #{iv.application} Interview
+                      {iv.job_title || `Application #${iv.application} Interview`}
                     </h3>
+                    {iv.company_name && (
+                      <p className="text-xs font-semibold text-wine-burgundy">
+                        {iv.company_name}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
                       <span className="flex items-center gap-1 font-semibold text-wine-deep">
@@ -118,21 +132,50 @@ export const Interviews = () => {
                   </div>
                 </div>
 
-                {/* Direct Action Link */}
-                <div className="flex-shrink-0 self-end md:self-center">
+                {/* Meeting Link + Calendar Sync Actions */}
+                <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 flex-shrink-0">
                   {iv.meeting_link ? (
                     <a
                       href={iv.meeting_link.startsWith('http') ? iv.meeting_link : `https://${iv.meeting_link}`}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      <Button variant="primary" size="sm" icon={ExternalLink}>
+                      <Button variant="primary" size="sm" icon={ExternalLink} className="w-full sm:w-auto">
                         Join Meeting
                       </Button>
                     </a>
                   ) : (
                     <span className="text-xs text-ink-subtle italic">No link attached</span>
                   )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <a
+                      href={googleUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                      title="Add to Google Calendar"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5 text-wine-burgundy" /> Google
+                    </a>
+                    <a
+                      href={outlookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                      title="Add to Outlook Calendar"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5 text-wine-burgundy" /> Outlook
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => downloadInterviewIcsFile(iv)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy hover:text-wine-deep transition-colors"
+                      title="Download .ics calendar file"
+                    >
+                      <Download className="w-3.5 h-3.5 text-wine-burgundy" /> .ICS
+                    </button>
+                  </div>
                 </div>
               </div>
             );

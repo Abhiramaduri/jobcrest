@@ -17,6 +17,7 @@ import Input from '../components/common/Input';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import Badge from '../components/common/Badge';
+import CompanyVerificationBadge from '../components/common/CompanyVerificationBadge';
 import toast from 'react-hot-toast';
 
 export const EmployerCompany = () => {
@@ -131,15 +132,11 @@ export const EmployerCompany = () => {
                 {company?.name || 'Set Up Organization Profile'}
               </h3>
               {company?.slug && (
-                company.is_verified ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                    <ShieldCheck className="w-3.5 h-3.5" /> Verified
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-                    <ShieldAlert className="w-3.5 h-3.5" /> {company.verification_status === 'rejected' ? 'Rejected' : 'Pending Verification'}
-                  </span>
-                )
+                <CompanyVerificationBadge
+                  isVerified={company.is_verified}
+                  status={company.verification_status}
+                  showPending
+                />
               )}
             </div>
             <p className="text-xs text-ink-muted">

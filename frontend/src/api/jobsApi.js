@@ -93,6 +93,38 @@ export const jobsApi = {
     const response = await axiosInstance.patch(`/admin/reports/${id}/`, data);
     return response.data;
   },
+
+  // Job Alerts (Saved Searches)
+  getJobAlerts: async () => {
+    const response = await axiosInstance.get('/jobs/alerts/');
+    return response.data;
+  },
+
+  createJobAlert: async (alertData) => {
+    const response = await axiosInstance.post('/jobs/alerts/', alertData);
+    return response.data;
+  },
+
+  updateJobAlert: async (id, alertData) => {
+    const response = await axiosInstance.patch(`/jobs/alerts/${id}/`, alertData);
+    return response.data;
+  },
+
+  deleteJobAlert: async (id) => {
+    const response = await axiosInstance.delete(`/jobs/alerts/${id}/`);
+    return response.data;
+  },
+
+  // AI Smart Features
+  generateJobDescription: async (payload) => {
+    const response = await axiosInstance.post('/jobs/ai/generate-description/', payload);
+    return response.data;
+  },
+
+  checkJobQuality: async (payload) => {
+    const response = await axiosInstance.post('/jobs/ai/check-quality/', payload);
+    return response.data;
+  },
 };
 
 export default jobsApi;

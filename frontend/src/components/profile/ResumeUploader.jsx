@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileText, Upload, CheckCircle2, Download, AlertCircle, RefreshCw, Eye } from 'lucide-react';
+import { FileText, Upload, CheckCircle2, Download, AlertCircle, RefreshCw, Eye, Sparkles } from 'lucide-react';
 import profileApi from '../../api/profileApi';
 import Button from '../common/Button';
 import ResumePreviewModal from '../common/ResumePreviewModal';
@@ -9,6 +9,7 @@ export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [parseSummary, setParseSummary] = useState(null);
 
   const handleFile = async (file) => {
     if (!file) return;
@@ -28,8 +29,22 @@ export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
 
     setIsUploading(true);
     try {
-      await profileApi.uploadResume(file);
-      toast.success('Resume uploaded successfully!');
+      const response = await profileApi.uploadResume(file);
+      const parsed = response?.parsed_profile_updates || null;
+      if (parsed && (parsed.added_skills?.length || parsed.auto_filled_fields?.length)) {
+        setParseSummary(parsed);
+        const parts = [];
+        if (parsed.auto_filled_fields?.length) {
+          parts.push(`auto-filled ${parsed.auto_filled_fields.join(', ')}`);
+        }
+        if (parsed.added_skills?.length) {
+          parts.push(`added ${parsed.added_skills.length} skill(s)`);
+        }
+        toast.success(`Resume uploaded & parsed: ${parts.join(' and ')}!`);
+      } else {
+        setParseSummary(null);
+        toast.success('Resume uploaded successfully!');
+      }
       if (onUploadSuccess) onUploadSuccess();
     } catch (err) {
       console.error('Resume upload failed:', err);
@@ -107,6 +122,29 @@ export const ResumeUploader = ({ resumeUrl, onUploadSuccess }) => {
         <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-2.5 text-xs text-amber-800">
           <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <span>You haven't uploaded a master resume yet. Employers favor profiles with verified PDF resumes.</span>
+        </div>
+      )}
+
+      {parseSummary && (parseSummary.auto_filled_fields?.length > 0 || parseSummary.added_skills?.length > 0) && (
+        <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs text-emerald-900 flex items-start gap-2.5">
+          <Sparkles className="w-4 h-4 text-status-success flex-shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-bold">Resume Auto-Fill Complete</p>
+            {parseSummary.auto_filled_fields?.length > 0 && (
+              <p>
+                Updated empty profile fields:{' '}
+                <span className="font-semibold">
+                  {parseSummary.auto_filled_fields.map((f) => f.replace('_', ' ')).join(', ')}
+                </span>
+              </p>
+            )}
+            {parseSummary.added_skills?.length > 0 && (
+              <p>
+                Detected skills:{' '}
+                <span className="font-semibold">{parseSummary.added_skills.join(', ')}</span>
+              </p>
+            )}
+          </div>
         </div>
       )}
 

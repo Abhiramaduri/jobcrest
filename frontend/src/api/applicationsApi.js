@@ -61,6 +61,18 @@ export const applicationsApi = {
     const response = await axiosInstance.patch(`/interviews/${id}/`, interviewData);
     return response.data;
   },
+
+  downloadInterviewIcs: async (id) => {
+    const response = await axiosInstance.get(`/interviews/${id}/ics/`, {
+      responseType: 'blob',
+    });
+    return response.data;
+  },
+
+  evaluateApplicationAIMatch: async (id) => {
+    const response = await axiosInstance.post(`/applications/${id}/ai-match/`);
+    return response.data;
+  },
 };
 
 export default applicationsApi;

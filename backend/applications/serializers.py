@@ -6,6 +6,7 @@ from jobs.serializers import JobListSerializer
 from accounts.models import JobSeekerProfile
 from accounts.resume_security import generate_signed_resume_url
 from accounts.lookup import FlexibleUUIDRelatedField
+from config.ai_service import compute_candidate_job_match
 
 class ApplicationStatusHistorySerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)
@@ -52,11 +53,32 @@ class ApplicationListSerializer(serializers.ModelSerializer):
     job_title = serializers.CharField(source='job.title', read_only=True)
     company_name = serializers.CharField(source='job.company.name', read_only=True)
     applicant_name = serializers.CharField(source='applicant.full_name', read_only=True)
+    match_score = serializers.SerializerMethodField()
+    match_label = serializers.SerializerMethodField()
+
+    def _get_match_data(self, obj):
+        if hasattr(obj, '_match_data'):
+            return obj._match_data
+        request = self.context.get('request') if isinstance(self.context, dict) else None
+        if request and getattr(request.user, 'user_type', '') == 'employer':
+            obj._match_data = compute_candidate_job_match(obj.job, obj.applicant)
+            return obj._match_data
+        return None
+
+    def get_match_score(self, obj):
+        data = self._get_match_data(obj)
+        return data['score'] if data else None
+
+    def get_match_label(self, obj):
+        data = self._get_match_data(obj)
+        return data['label'] if data else None
 
     class Meta:
         model = Application
         fields = (
-            'id', 'uuid', 'job', 'job_slug', 'job_title', 'company_name', 'applicant', 'applicant_name', 'status', 'applied_at'
+            'id', 'uuid', 'job', 'job_slug', 'job_title', 'company_name',
+            'applicant', 'applicant_name', 'status', 'applied_at',
+            'match_score', 'match_label',
         )
         read_only_fields = ('id', 'uuid')
 
@@ -68,33 +90,44 @@ class ApplicationDetailSerializer(serializers.ModelSerializer):
     history = ApplicationStatusHistorySerializer(many=True, read_only=True)
     interviews = InterviewSerializer(many=True, read_only=True)
     resume = serializers.SerializerMethodField()
+    match_analysis = serializers.SerializerMethodField()
 
     def get_resume(self, obj):
+        request = self.context.get('request') if isinstance(self.context, dict) else None
         if obj.resume:
-            request = self.context.get('request') if isinstance(self.context, dict) else None
             return generate_signed_resume_url(obj.resume.name, request=request)
+        if obj.applicant and obj.applicant.resume:
+            return generate_signed_resume_url(obj.applicant.resume.name, request=request)
+        return None
+
+    def get_match_analysis(self, obj):
+        request = self.context.get('request') if isinstance(self.context, dict) else None
+        if request and getattr(request.user, 'user_type', '') == 'employer':
+            return compute_candidate_job_match(obj.job, obj.applicant)
         return None
 
     class Meta:
         model = Application
         fields = (
             'id', 'uuid', 'job', 'applicant', 'applicant_name', 'resume', 'cover_letter',
-            'status', 'history', 'interviews', 'applied_at', 'updated_at'
+            'status', 'history', 'interviews', 'match_analysis', 'applied_at', 'updated_at'
         )
         read_only_fields = ('id', 'uuid', 'applicant', 'applied_at', 'updated_at')
 
 class ApplicationCreateSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source='uuid', read_only=True)
     job = FlexibleUUIDRelatedField(model=Job, slug_field='slug')
+    use_profile_resume = serializers.BooleanField(required=False, write_only=True, default=False)
 
     class Meta:
         model = Application
-        fields = ('id', 'uuid', 'job', 'resume', 'cover_letter')
+        fields = ('id', 'uuid', 'job', 'resume', 'cover_letter', 'use_profile_resume')
         read_only_fields = ('id', 'uuid')
 
     def validate(self, attrs):
         request = self.context['request']
         job = attrs['job']
+        use_profile_resume = attrs.pop('use_profile_resume', False)
 
         if job.status != 'published':
             raise serializers.ValidationError({
@@ -109,6 +142,12 @@ class ApplicationCreateSerializer(serializers.ModelSerializer):
         profile = JobSeekerProfile.objects.filter(user=request.user).first()
         if profile and Application.objects.filter(job=job, applicant=profile).exists():
             raise serializers.ValidationError("You have already applied to this job.")
+
+        if use_profile_resume and not attrs.get('resume'):
+            if not profile or not profile.resume:
+                raise serializers.ValidationError({
+                    'resume': "No saved resume found on your profile. Please upload a resume first."
+                })
 
         return attrs
 

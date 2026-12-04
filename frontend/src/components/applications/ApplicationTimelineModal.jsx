@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   Calendar,
+  CalendarPlus,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   History,
   Video,
@@ -15,6 +17,11 @@ import {
   useApplicationDetailQuery,
   useApplicationHistoryQuery,
 } from '../../hooks/useApplications';
+import {
+  downloadInterviewIcsFile,
+  getGoogleCalendarUrl,
+  getOutlookCalendarUrl,
+} from '../../utils/calendarSync';
 
 const PIPELINE_STAGES = [
   { key: 'applied', label: 'Applied' },
@@ -132,20 +139,51 @@ export const ApplicationTimelineModal = ({
                         {new Date(iv.scheduled_at).toLocaleString()}
                       </p>
                     </div>
-                    {iv.meeting_link && (
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <a
-                        href={
-                          iv.meeting_link.startsWith('http')
-                            ? iv.meeting_link
-                            : `https://${iv.meeting_link}`
-                        }
+                        href={getGoogleCalendarUrl(iv, {
+                          jobTitle: detail?.job?.title,
+                          companyName: detail?.job?.company?.name,
+                        })}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-wine-tint text-wine-deep font-semibold hover:bg-wine-deep hover:text-white transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy"
                       >
-                        Join <ExternalLink className="w-3 h-3" />
+                        <CalendarPlus className="w-3 h-3 text-wine-burgundy" /> Google
                       </a>
-                    )}
+                      <a
+                        href={getOutlookCalendarUrl(iv, {
+                          jobTitle: detail?.job?.title,
+                          companyName: detail?.job?.company?.name,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy"
+                      >
+                        <CalendarPlus className="w-3 h-3 text-wine-burgundy" /> Outlook
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => downloadInterviewIcsFile(iv)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-sand-border bg-white text-[11px] font-semibold text-ink-charcoal hover:border-wine-burgundy"
+                      >
+                        <Download className="w-3 h-3 text-wine-burgundy" /> .ICS
+                      </button>
+                      {iv.meeting_link && (
+                        <a
+                          href={
+                            iv.meeting_link.startsWith('http')
+                              ? iv.meeting_link
+                              : `https://${iv.meeting_link}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-wine-tint text-wine-deep font-semibold hover:bg-wine-deep hover:text-white transition-colors"
+                        >
+                          Join <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

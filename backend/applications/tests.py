@@ -338,3 +338,78 @@ class ApplicationStateMachineAndWithdrawTests(TestCase):
         items = res.data.get("results", res.data) if isinstance(res.data, dict) else res.data
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["job_slug"], self.job.slug)
+
+    def test_one_click_apply_with_saved_resume_and_interview_ics_download(self):
+        """1-click apply attaches saved profile resume, and participants can download interview .ics."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Require saved resume if use_profile_resume=True and profile has none
+        second_job = Job.objects.create(
+            title="Platform Engineer",
+            slug="platform-eng",
+            company=self.company,
+            posted_by=self.emp_profile,
+            category=self.job_cat,
+            description="Infra systems",
+            responsibilities="Run k8s",
+            job_type="full-time",
+            status="published",
+        )
+        self.client.force_authenticate(user=self.seeker_user)
+        res_missing = self.client.post(
+            "/api/v1/applications/",
+            {"job": str(second_job.uuid), "use_profile_resume": True},
+        )
+        self.assertEqual(res_missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Save resume to profile, then 1-click apply succeeds and exposes signed resume
+        self.profile.resume = SimpleUploadedFile("saved.pdf", b"%PDF-1.4 saved", content_type="application/pdf")
+        self.profile.save()
+        res_one_click = self.client.post(
+            "/api/v1/applications/",
+            {"job": str(second_job.uuid), "use_profile_resume": True},
+        )
+        self.assertEqual(res_one_click.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(bool(res_one_click.data["resume"]))
+
+        # Schedule interview & download .ics calendar invite
+        self.client.force_authenticate(user=self.emp_user)
+        res_iv = self.client.post(
+            "/api/v1/interviews/",
+            {
+                "application": res_one_click.data["id"],
+                "scheduled_at": "2026-12-10T10:00:00Z",
+                "mode": "virtual",
+                "meeting_link": "https://meet.google.com/abc-defg-hij",
+            },
+        )
+        self.assertEqual(res_iv.status_code, status.HTTP_201_CREATED)
+        iv_id = res_iv.data["id"]
+
+        self.client.force_authenticate(user=self.seeker_user)
+        res_ics = self.client.get(f"/api/v1/interviews/{iv_id}/ics/")
+        self.assertEqual(res_ics.status_code, status.HTTP_200_OK)
+        self.assertIn("text/calendar", res_ics.headers.get("Content-Type", ""))
+        self.assertIn(b"BEGIN:VCALENDAR", res_ics.content)
+        self.assertIn(b"Platform Engineer", res_ics.content)
+
+    def test_employer_applicant_ai_match_score_and_evaluation(self):
+        """Employer applicant pipeline includes match_score and AI fit evaluation endpoint."""
+        from accounts.models import JobSeekerSkill, Skill
+
+        sk_python = Skill.objects.create(name="Python")
+        self.job.skill_required.add(sk_python)
+        JobSeekerSkill.objects.create(jobseeker=self.profile, skill=sk_python, proficiency="expert")
+
+        self.client.force_authenticate(user=self.emp_user)
+        res_list = self.client.get(f"/api/v1/applications/job/{self.job.uuid}/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 1)
+        self.assertIsNotNone(res_list.data[0]["match_score"])
+        self.assertGreaterEqual(res_list.data[0]["match_score"], 50)
+
+        res_eval = self.client.post(f"/api/v1/applications/{self.application.uuid}/ai-match/")
+        self.assertEqual(res_eval.status_code, status.HTTP_200_OK)
+        self.assertIn("score", res_eval.data)
+        self.assertIn("summary", res_eval.data)
+        self.assertIn("Python", res_eval.data["matched_skills"])

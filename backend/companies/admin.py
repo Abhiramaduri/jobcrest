@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.utils import timezone
-from .models import Company, EmployerProfile
+from .models import Company, CompanyReview, EmployerProfile
 
 
 @admin.action(description='Approve selected companies for publishing jobs')
@@ -30,6 +30,14 @@ class CompanyAdmin(admin.ModelAdmin):
     search_fields = ('name', 'slug', 'website', 'created_by__username', 'created_by__email')
     readonly_fields = ('uuid', 'slug', 'verified_at', 'verified_by', 'created_at')
     actions = [approve_selected_companies, reject_selected_companies]
+
+
+@admin.register(CompanyReview)
+class CompanyReviewAdmin(admin.ModelAdmin):
+    list_display = ('company', 'reviewer', 'rating', 'employment_status', 'is_recommended', 'helpful_count', 'created_at')
+    list_filter = ('rating', 'employment_status', 'is_recommended')
+    search_fields = ('company__name', 'reviewer__username', 'title', 'role_title')
+    readonly_fields = ('uuid', 'created_at', 'updated_at')
 
 
 admin.site.register(EmployerProfile)

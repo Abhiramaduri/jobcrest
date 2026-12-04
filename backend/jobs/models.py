@@ -129,4 +129,45 @@ class ContentReport(models.Model):
         target = self.job.title if self.job else (self.company.name if self.company else "Unknown")
         return f"Report #{self.id} [{self.report_type}] on '{target}' - {self.status}"
 
+
+class JobAlert(models.Model):
+    """Saved job search criteria subscribed for daily or weekly email digests."""
+
+    FREQUENCY_CHOICES = (
+        ('daily', 'Daily'),
+        ('weekly', 'Weekly'),
+    )
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    jobseeker = models.ForeignKey(
+        'accounts.JobSeekerProfile',
+        on_delete=models.CASCADE,
+        related_name='job_alerts',
+    )
+    name = models.CharField(max_length=150)
+    search = models.CharField(max_length=255, blank=True)
+    location = models.CharField(max_length=255, blank=True)
+    category = models.ForeignKey(
+        JobCategory,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='job_alerts',
+    )
+    job_type = models.CharField(max_length=20, blank=True)
+    is_remote = models.BooleanField(null=True, blank=True)
+    salary_min = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    skills = models.CharField(max_length=500, blank=True)
+    frequency = models.CharField(max_length=20, choices=FREQUENCY_CHOICES, default='daily')
+    is_active = models.BooleanField(default=True, db_index=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Alert '{self.name}' ({self.jobseeker})"
+
     

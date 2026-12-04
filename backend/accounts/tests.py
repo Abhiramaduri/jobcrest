@@ -507,6 +507,79 @@ class LogoutTokenErrorTests(TestCase):
         res_reuse = self.client.post("/api/auth/logout/", {"refresh": refresh})
         self.assertEqual(res_reuse.status_code, status.HTTP_400_BAD_REQUEST)
 
+
+class ResumeAutoFillCompletenessAndCoverLetterTests(TestCase):
+    def setUp(self):
+        from accounts.models import Skill
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="autofill_seeker",
+            email="autofill@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.profile = JobSeekerProfile.objects.create(user=self.user, full_name="Aarav Mehta")
+        Skill.objects.create(name="Python")
+        Skill.objects.create(name="React")
+
+    def test_resume_upload_autofills_empty_profile_fields_and_updates_completeness(self):
+        """Uploading a resume auto-fills empty headline/location/experience/social links and raises completeness."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        resume_text = (
+            "%PDF-1.4\n"
+            "Senior Software Engineer\n"
+            "Location: Bengaluru\n"
+            "7+ years of experience building scalable web apps with Python and React.\n"
+            "Summary: Principal backend & full-stack engineer focused on distributed systems.\n"
+            "https://linkedin.com/in/aarav-mehta\n"
+            "https://github.com/aaravmehta\n"
+            "%%EOF"
+        ).encode("utf-8")
+        uploaded = SimpleUploadedFile("aarav_cv.pdf", resume_text, content_type="application/pdf")
+
+        self.client.force_authenticate(user=self.user)
+        res = self.client.post("/api/v1/jobseeker/profile/resume/", {"resume": uploaded}, format="multipart")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("parsed_profile_updates", res.data)
+
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.location, "Bengaluru")
+        self.assertEqual(self.profile.experience_years, 7)
+        self.assertIn("linkedin.com/in/aarav-mehta", self.profile.linkedin_url)
+        self.assertIn("github.com/aaravmehta", self.profile.github_url)
+        self.assertTrue(bool(self.profile.headline))
+        self.assertTrue(bool(self.profile.bio))
+        self.assertGreaterEqual(res.data["completeness_score"], 80)
+
+    def test_cover_letter_templates_crud_and_starter_catalog(self):
+        """Job seekers can fetch starter templates and manage custom cover letter templates."""
+        res_starter = self.client.get("/api/v1/jobseeker/cover-letters/starter/")
+        self.assertEqual(res_starter.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res_starter.data), 3)
+
+        self.client.force_authenticate(user=self.user)
+        res_create = self.client.post(
+            "/api/v1/jobseeker/cover-letters/",
+            {
+                "title": "Backend Pitch",
+                "category": "engineering",
+                "content": "Hi {{company_name}}, excited to apply for {{job_title}}.",
+                "is_default": True,
+            },
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        tpl_id = res_create.data["id"]
+
+        res_list = self.client.get("/api/v1/jobseeker/cover-letters/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 1)
+        self.assertEqual(res_list.data[0]["title"], "Backend Pitch")
+
+        res_del = self.client.delete(f"/api/v1/jobseeker/cover-letters/{tpl_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+
+
     def test_logout_with_invalid_or_missing_token_returns_400_not_500(self):
         """Missing or malformed refresh token returns HTTP 400 instead of 500."""
         self.client.force_authenticate(user=self.user)
@@ -782,6 +855,79 @@ class PasswordResetUidTokenFlowTests(TestCase):
             },
         )
         self.assertEqual(res_reuse.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ResumeAutoFillCompletenessAndCoverLetterTests(TestCase):
+    def setUp(self):
+        from accounts.models import Skill
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="autofill_seeker",
+            email="autofill@example.com",
+            password="StrongPassword123!",
+            user_type="jobseeker",
+        )
+        self.profile = JobSeekerProfile.objects.create(user=self.user, full_name="Aarav Mehta")
+        Skill.objects.create(name="Python")
+        Skill.objects.create(name="React")
+
+    def test_resume_upload_autofills_empty_profile_fields_and_updates_completeness(self):
+        """Uploading a resume auto-fills empty headline/location/experience/social links and raises completeness."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        resume_text = (
+            "%PDF-1.4\n"
+            "Senior Software Engineer\n"
+            "Location: Bengaluru\n"
+            "7+ years of experience building scalable web apps with Python and React.\n"
+            "Summary: Principal backend & full-stack engineer focused on distributed systems.\n"
+            "https://linkedin.com/in/aarav-mehta\n"
+            "https://github.com/aaravmehta\n"
+            "%%EOF"
+        ).encode("utf-8")
+        uploaded = SimpleUploadedFile("aarav_cv.pdf", resume_text, content_type="application/pdf")
+
+        self.client.force_authenticate(user=self.user)
+        res = self.client.post("/api/v1/jobseeker/profile/resume/", {"resume": uploaded}, format="multipart")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("parsed_profile_updates", res.data)
+
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.location, "Bengaluru")
+        self.assertEqual(self.profile.experience_years, 7)
+        self.assertIn("linkedin.com/in/aarav-mehta", self.profile.linkedin_url)
+        self.assertIn("github.com/aaravmehta", self.profile.github_url)
+        self.assertTrue(bool(self.profile.headline))
+        self.assertTrue(bool(self.profile.bio))
+        self.assertGreaterEqual(res.data["completeness_score"], 80)
+
+    def test_cover_letter_templates_crud_and_starter_catalog(self):
+        """Job seekers can fetch starter templates and manage custom cover letter templates."""
+        res_starter = self.client.get("/api/v1/jobseeker/cover-letters/starter/")
+        self.assertEqual(res_starter.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res_starter.data), 3)
+
+        self.client.force_authenticate(user=self.user)
+        res_create = self.client.post(
+            "/api/v1/jobseeker/cover-letters/",
+            {
+                "title": "Backend Pitch",
+                "category": "engineering",
+                "content": "Hi {{company_name}}, excited to apply for {{job_title}}.",
+                "is_default": True,
+            },
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        tpl_id = res_create.data["id"]
+
+        res_list = self.client.get("/api/v1/jobseeker/cover-letters/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 1)
+        self.assertEqual(res_list.data[0]["title"], "Backend Pitch")
+
+        res_del = self.client.delete(f"/api/v1/jobseeker/cover-letters/{tpl_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+
 
 
 

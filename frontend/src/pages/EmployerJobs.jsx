@@ -7,6 +7,7 @@ import {
   Users,
   Trash2,
   AlertCircle,
+  Sparkles,
 } from 'lucide-react';
 import {
   useCloseJobMutation,
@@ -32,6 +33,7 @@ export const EmployerJobs = () => {
   // Selected job applicants review state
   const [selectedJob, setSelectedJob] = useState(null);
   const [isApplicantsModalOpen, setIsApplicantsModalOpen] = useState(false);
+  const [applicantSortBy, setApplicantSortBy] = useState('match'); // 'match' | 'newest'
 
   // Individual applicant review modal
   const [reviewApplicantId, setReviewApplicantId] = useState(null);
@@ -55,10 +57,13 @@ export const EmployerJobs = () => {
     [postingsData]
   );
 
-  const jobApplicants = useMemo(
-    () => (Array.isArray(applicantsData) ? applicantsData : applicantsData?.results || []),
-    [applicantsData]
-  );
+  const jobApplicants = useMemo(() => {
+    const list = Array.isArray(applicantsData) ? applicantsData : applicantsData?.results || [];
+    if (applicantSortBy === 'match') {
+      return [...list].sort((a, b) => (b.match_score ?? -1) - (a.match_score ?? -1));
+    }
+    return list;
+  }, [applicantsData, applicantSortBy]);
 
   const handleStatusChange = (slug, newStatus) => {
     updateJobStatusMutation.mutate({ slug, status: newStatus });
@@ -255,49 +260,95 @@ export const EmployerJobs = () => {
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-sand-border">
-            {jobApplicants.map((app) => (
-              <div
-                key={app.id}
-                className="py-3.5 flex items-center justify-between gap-4"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-ink-charcoal">
-                      {app.applicant_name}
-                    </span>
-                    <StatusBadge status={app.status} />
-                  </div>
-                  <p className="text-xs text-ink-muted mt-0.5">
-                    Submitted: {new Date(app.applied_at).toLocaleString()}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setReviewApplicantId(app.id);
-                      setIsReviewModalOpen(true);
-                    }}
-                  >
-                    View Portfolio & Update
-                  </Button>
-
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setInterviewApp(app);
-                      setIsScheduleModalOpen(true);
-                    }}
-                  >
-                    Schedule Interview
-                  </Button>
-                </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs pb-2 border-b border-sand-border">
+              <span className="text-ink-muted font-medium">
+                {jobApplicants.length} applicant{jobApplicants.length === 1 ? '' : 's'} ranked by fit
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setApplicantSortBy('match')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                    applicantSortBy === 'match'
+                      ? 'bg-wine-deep text-white'
+                      : 'bg-sand-canvas text-ink-muted hover:text-wine-deep'
+                  }`}
+                >
+                  Best AI Match
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApplicantSortBy('newest')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                    applicantSortBy === 'newest'
+                      ? 'bg-wine-deep text-white'
+                      : 'bg-sand-canvas text-ink-muted hover:text-wine-deep'
+                  }`}
+                >
+                  Newest
+                </button>
               </div>
-            ))}
+            </div>
+
+            <div className="divide-y divide-sand-border">
+              {jobApplicants.map((app) => (
+                <div
+                  key={app.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-ink-charcoal">
+                        {app.applicant_name}
+                      </span>
+                      <StatusBadge status={app.status} />
+                      {typeof app.match_score === 'number' && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                            app.match_score >= 75
+                              ? 'bg-emerald-50 text-status-success border-emerald-200'
+                              : app.match_score >= 50
+                              ? 'bg-wine-tint text-wine-deep border-wine-burgundy/25'
+                              : 'bg-sand-surface text-ink-muted border-sand-border'
+                          }`}
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          {app.match_score}% {app.match_label || 'Match'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      Submitted: {new Date(app.applied_at).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setReviewApplicantId(app.id);
+                        setIsReviewModalOpen(true);
+                      }}
+                    >
+                      View Portfolio & Update
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setInterviewApp(app);
+                        setIsScheduleModalOpen(true);
+                      }}
+                    >
+                      Schedule Interview
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </Modal>

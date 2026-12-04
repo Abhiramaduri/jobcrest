@@ -40,6 +40,11 @@ urlpatterns = [
     path('jobseeker/skills/<str:pk>/', views.skill_delete_view, name='skill-delete'),
     path('skills/', views.all_skills_list_view, name='all-skills'),
 
+    # Cover Letter Templates
+    path('jobseeker/cover-letters/starter/', views.starter_cover_letter_templates_view, name='cover-letter-starter'),
+    path('jobseeker/cover-letters/', views.cover_letter_templates_list_create_view, name='cover-letter-list-create'),
+    path('jobseeker/cover-letters/<str:pk>/', views.cover_letter_template_detail_view, name='cover-letter-detail'),
+
     # Admin User Moderation
     path('admin/users/', views.admin_users_list_view, name='admin-users-list'),
     path('admin/users/<str:pk>/ban/', views.admin_ban_user_view, name='admin-ban-user'),

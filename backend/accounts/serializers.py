@@ -1,6 +1,14 @@
 from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
-from .models import User, JobSeekerProfile, Skill, JobSeekerSkill, Education, Experience
+from .models import (
+    CoverLetterTemplate,
+    Education,
+    Experience,
+    JobSeekerProfile,
+    JobSeekerSkill,
+    Skill,
+    User,
+)
 from .resume_security import generate_signed_resume_url
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -81,6 +89,8 @@ class JobSeekerProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
     email = serializers.CharField(source='user.email', read_only=True)
     resume = serializers.SerializerMethodField()
+    completeness_score = serializers.SerializerMethodField()
+    completeness_breakdown = serializers.SerializerMethodField()
 
     def get_resume(self, obj):
         if obj.resume:
@@ -88,11 +98,41 @@ class JobSeekerProfileSerializer(serializers.ModelSerializer):
             return generate_signed_resume_url(obj.resume.name, request=request)
         return None
 
+    def get_completeness_score(self, obj):
+        return obj.get_completeness_breakdown()['score']
+
+    def get_completeness_breakdown(self, obj):
+        return obj.get_completeness_breakdown()['items']
+
     class Meta:
         model = JobSeekerProfile
         fields = (
             'id', 'uuid', 'username', 'email', 'full_name', 'headline', 'bio', 'resume', 'profile_picture',
             'date_of_birth', 'location', 'experience_years', 'current_ctc', 'expected_ctc',
-            'linkedin_url', 'github_url', 'is_open_to_work', 'skills', 'education', 'experience'
+            'linkedin_url', 'github_url', 'is_open_to_work', 'skills', 'education', 'experience',
+            'completeness_score', 'completeness_breakdown',
         )
-        read_only_fields = ('id', 'uuid', 'username', 'email', 'resume')
+        read_only_fields = (
+            'id', 'uuid', 'username', 'email', 'resume', 'completeness_score', 'completeness_breakdown',
+        )
+
+
+class CoverLetterTemplateSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source='uuid', read_only=True)
+
+    class Meta:
+        model = CoverLetterTemplate
+        fields = ('id', 'uuid', 'title', 'category', 'content', 'is_default', 'created_at', 'updated_at')
+        read_only_fields = ('id', 'uuid', 'created_at', 'updated_at')
+
+    def validate_title(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError("Template title is required.")
+        return cleaned
+
+    def validate_content(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError("Template content cannot be empty.")
+        return cleaned

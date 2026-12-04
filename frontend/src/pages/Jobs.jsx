@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
   SlidersHorizontal,
@@ -7,16 +7,20 @@ import {
   RotateCcw,
   AlertCircle,
   Share2,
+  Bell,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   useJobsQuery,
+  useRecommendedJobsQuery,
   useSavedJobsQuery,
   useToggleSaveJobMutation,
 } from '../hooks/useJobs';
 import JobCard from '../components/jobs/JobCard';
 import JobFilterSidebar from '../components/jobs/JobFilterSidebar';
 import JobsPagination from '../components/jobs/JobsPagination';
+import SaveJobAlertModal from '../components/jobs/SaveJobAlertModal';
 import Button from '../components/common/Button';
 import toast from 'react-hot-toast';
 
@@ -24,6 +28,7 @@ export const Jobs = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { isAuthenticated, isJobSeeker } = useAuth();
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
 
   const pageSize = 20;
   const currentPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
@@ -53,7 +58,13 @@ export const Jobs = () => {
   } = useJobsQuery(filters);
 
   const { data: savedData } = useSavedJobsQuery(Boolean(isAuthenticated && isJobSeeker));
+  const { data: recommendedData } = useRecommendedJobsQuery(Boolean(isAuthenticated && isJobSeeker));
   const toggleSaveMutation = useToggleSaveJobMutation();
+
+  const topRecommended = useMemo(() => {
+    const list = Array.isArray(recommendedData) ? recommendedData : recommendedData?.results || [];
+    return list.slice(0, 3);
+  }, [recommendedData]);
 
   const { jobs, totalCount, hasNext, hasPrev } = useMemo(() => {
     if (!jobsData) {
@@ -122,6 +133,18 @@ export const Jobs = () => {
     toast.success('Search URL copied to clipboard!');
   };
 
+  const handleOpenAlertModal = () => {
+    if (!isAuthenticated) {
+      toast.error('Please sign in as a job seeker to save daily job alerts.');
+      return;
+    }
+    if (!isJobSeeker) {
+      toast.error('Only job seeker accounts can subscribe to job alerts.');
+      return;
+    }
+    setIsAlertModalOpen(true);
+  };
+
   const handleToggleSave = (job) => {
     if (!isAuthenticated) {
       toast.error('Please sign in as a job seeker to bookmark jobs.');
@@ -160,6 +183,16 @@ export const Jobs = () => {
 
           <button
             type="button"
+            onClick={handleOpenAlertModal}
+            className="flex items-center gap-1.5 bg-wine-tint border border-wine-burgundy/25 rounded-xl px-3 py-2 text-xs font-semibold text-wine-deep hover:bg-wine-deep hover:text-white transition-colors shadow-xs"
+            title="Save this search for daily email job alerts"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            <span>Create Job Alert</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleShareSearch}
             className="flex items-center gap-1.5 bg-white border border-sand-border rounded-xl px-3 py-2 text-xs font-semibold text-ink-charcoal hover:text-wine-deep hover:border-wine-burgundy transition-colors shadow-xs"
             title="Copy shareable link with active filters & page"
@@ -183,6 +216,52 @@ export const Jobs = () => {
           </div>
         </div>
       </div>
+
+      {/* Smart Multi-Factor Recommendations Strip (Authenticated Job Seekers) */}
+      {isAuthenticated && isJobSeeker && topRecommended.length > 0 && (
+        <section className="bg-wine-tint/30 border border-wine-burgundy/20 rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-wine-deep flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-wine-burgundy" />
+                Top Recommended Matches For You
+              </h2>
+              <p className="text-[11px] text-ink-muted">
+                Ranked by skill overlap, location/remote alignment, compensation fit, and experience
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {topRecommended.map((rec) => (
+              <Link
+                key={rec.id || rec.slug}
+                to={`/jobs/${rec.slug}`}
+                className="bg-white border border-sand-border hover:border-wine-burgundy rounded-2xl p-4 shadow-xs transition-all space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle truncate">
+                    {rec.company?.name}
+                  </span>
+                  {typeof rec.match_score === 'number' && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-status-success border border-emerald-200 text-[10px] font-bold shrink-0">
+                      {rec.match_score}% Match
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-display text-sm font-bold text-wine-deep line-clamp-1">
+                  {rec.title}
+                </h3>
+                {rec.match_reasons?.length > 0 && (
+                  <p className="text-[11px] text-ink-muted line-clamp-2">
+                    {rec.match_reasons.join(' · ')}
+                  </p>
+                )}
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Main Grid: Filters Sidebar + Job Listings */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
@@ -261,6 +340,12 @@ export const Jobs = () => {
           )}
         </div>
       </div>
+
+      <SaveJobAlertModal
+        isOpen={isAlertModalOpen}
+        onClose={() => setIsAlertModalOpen(false)}
+        filters={filters}
+      />
     </div>
   );
 };

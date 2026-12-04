@@ -100,6 +100,30 @@ class JobSeekerProfile(models.Model):
     github_url = models.URLField(blank=True)
     is_open_to_work = models.BooleanField(default=True)
 
+    def get_completeness_breakdown(self):
+        """Returns weighted completeness items and total 0-100 score."""
+        has_name = bool((self.full_name or '').strip())
+        has_headline = bool((self.headline or '').strip())
+        has_bio = bool((self.bio or '').strip())
+        has_location = bool((self.location or '').strip())
+        has_resume = bool(self.resume)
+        has_skills = self.skills.exists()
+        has_experience = self.experience.exists()
+        has_education = self.education.exists()
+
+        items = [
+            {'key': 'full_name', 'label': 'Full Name', 'points': 15, 'completed': has_name},
+            {'key': 'headline', 'label': 'Headline', 'points': 15, 'completed': has_headline},
+            {'key': 'bio', 'label': 'Executive Bio', 'points': 15, 'completed': has_bio},
+            {'key': 'location', 'label': 'Location', 'points': 5, 'completed': has_location},
+            {'key': 'resume', 'label': 'Resume Upload', 'points': 20, 'completed': has_resume},
+            {'key': 'skills', 'label': 'Core Skills', 'points': 10, 'completed': has_skills},
+            {'key': 'experience', 'label': 'Experience', 'points': 10, 'completed': has_experience},
+            {'key': 'education', 'label': 'Education', 'points': 10, 'completed': has_education},
+        ]
+        score = min(sum(item['points'] for item in items if item['completed']), 100)
+        return {'score': score, 'items': items}
+
     def __str__(self):
         return self.full_name
 
@@ -157,3 +181,26 @@ class Experience(models.Model):
 
     def __str__(self):
         return f"{self.role_title} at {self.company_name}"
+
+
+class CoverLetterTemplate(models.Model):
+    """Reusable cover letter templates saved by job seekers for fast applications."""
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    jobseeker = models.ForeignKey(
+        JobSeekerProfile,
+        on_delete=models.CASCADE,
+        related_name='cover_letter_templates',
+    )
+    title = models.CharField(max_length=150)
+    category = models.CharField(max_length=60, blank=True, default='general')
+    content = models.TextField()
+    is_default = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-is_default', '-updated_at']
+
+    def __str__(self):
+        return f"{self.title} ({self.jobseeker})"

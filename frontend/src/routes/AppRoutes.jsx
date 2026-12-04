@@ -11,6 +11,7 @@ const Home = lazy(() => import('../pages/Home'));
 const Jobs = lazy(() => import('../pages/Jobs'));
 const JobDetail = lazy(() => import('../pages/JobDetail'));
 const Companies = lazy(() => import('../pages/Companies'));
+const CompanyDetail = lazy(() => import('../pages/CompanyDetail'));
 const Login = lazy(() => import('../pages/Login'));
 const Register = lazy(() => import('../pages/Register'));
 const ForgotPassword = lazy(() => import('../pages/ForgotPassword'));
@@ -41,6 +42,7 @@ export const AppRoutes = () => {
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/jobs/:slug" element={<JobDetail />} />
             <Route path="/companies" element={<Companies />} />
+            <Route path="/companies/:slug" element={<CompanyDetail />} />
 
             {/* Job Seeker Protected Routes */}
             <Route

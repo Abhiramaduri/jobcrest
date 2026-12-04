@@ -8,13 +8,16 @@ export const profileKeys = {
   education: () => [...profileKeys.all, 'education'],
   experience: () => [...profileKeys.all, 'experience'],
   skills: () => [...profileKeys.all, 'skills'],
+  coverLetters: () => [...profileKeys.all, 'cover-letters'],
+  starterCoverLetters: () => ['starter-cover-letters'],
   allSkillsRepo: () => ['skills-repo'],
 };
 
-export function useProfileQuery() {
+export function useProfileQuery(enabled = true) {
   return useQuery({
     queryKey: profileKeys.detail(),
     queryFn: profileApi.getProfile,
+    enabled,
   });
 }
 
@@ -47,6 +50,50 @@ export function useAllSkillsRepoQuery() {
   });
 }
 
+export function useStarterCoverLetterTemplatesQuery() {
+  return useQuery({
+    queryKey: profileKeys.starterCoverLetters(),
+    queryFn: profileApi.getCoverLetterStarterTemplates,
+    staleTime: 30 * 60 * 1000,
+  });
+}
+
+export function useCoverLetterTemplatesQuery(enabled = true) {
+  return useQuery({
+    queryKey: profileKeys.coverLetters(),
+    queryFn: profileApi.getCoverLetterTemplates,
+    enabled,
+  });
+}
+
+export function useCreateCoverLetterTemplateMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => profileApi.createCoverLetterTemplate(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: profileKeys.coverLetters() });
+      toast.success('Cover letter template saved!');
+    },
+    onError: (err) => {
+      toast.error(err?.response?.data?.detail || 'Failed to save cover letter template');
+    },
+  });
+}
+
+export function useDeleteCoverLetterTemplateMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => profileApi.deleteCoverLetterTemplate(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: profileKeys.coverLetters() });
+      toast.success('Cover letter template removed');
+    },
+    onError: () => {
+      toast.error('Failed to delete template');
+    },
+  });
+}
+
 export function useUpdateProfileMutation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -67,6 +114,7 @@ export function useAddEducationMutation() {
     mutationFn: (payload) => profileApi.addEducation(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: profileKeys.education() });
+      queryClient.invalidateQueries({ queryKey: profileKeys.detail() });
       toast.success('Education added');
     },
     onError: () => {
@@ -81,6 +129,7 @@ export function useAddExperienceMutation() {
     mutationFn: (payload) => profileApi.addExperience(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: profileKeys.experience() });
+      queryClient.invalidateQueries({ queryKey: profileKeys.detail() });
       toast.success('Experience added');
     },
     onError: () => {

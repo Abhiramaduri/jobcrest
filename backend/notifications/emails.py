@@ -429,3 +429,50 @@ def send_interview_invite_email(interview, rescheduled=False, fail_silently=True
         attachments=attachments,
         fail_silently=fail_silently,
     )
+
+
+def send_job_alert_digest_email(alert, matched_jobs, fail_silently=True):
+    """Sends a daily/weekly job alert digest email listing matching openings."""
+    user = alert.jobseeker.user if alert.jobseeker else None
+    if not user or not user.email or not matched_jobs:
+        return False
+
+    frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+    count = len(matched_jobs)
+    subject = f"JobCrest Alert ({alert.name}): {count} New Matching Role{'s' if count != 1 else ''}"
+
+    text_lines = [
+        f"Hello {alert.jobseeker.full_name or user.username},",
+        "",
+        f"Your saved search '{alert.name}' found {count} matching opportunity{'ies' if count != 1 else ''}:",
+        "",
+    ]
+    html_items = []
+    for job in matched_jobs[:10]:
+        company_name = job.company.name if job.company else 'Employer'
+        location = job.location or ('Remote' if job.is_remote else 'Flexible')
+        job_url = f"{frontend_url}/jobs/{job.slug}"
+        text_lines.append(f"- {job.title} at {company_name} ({location}) -> {job_url}")
+        html_items.append(
+            f"<li style=\"margin-bottom:12px;padding:12px;background:#FAF8F5;border:1px solid #E8DFD5;border-radius:10px;list-style:none;\">"
+            f"<a href=\"{escape(job_url)}\" style=\"font-weight:700;color:#5E1D2F;text-decoration:none;font-size:15px;\">{escape(job.title)}</a>"
+            f"<div style=\"font-size:12px;color:#6E6265;margin-top:4px;\">{escape(company_name)} &middot; {escape(location)}</div>"
+            f"</li>"
+        )
+
+    text_lines.extend([
+        "",
+        f"Manage your job alerts: {frontend_url}/saved-jobs",
+        "",
+        "— The JobCrest Team",
+    ])
+    text_body = "\n".join(text_lines)
+
+    html_body = _wrap_html_email(
+        f"Job Alert: {alert.name}",
+        f"<p>Hello <strong>{escape(alert.jobseeker.full_name or user.username)}</strong>,</p>"
+        f"<p>We found <strong>{count}</strong> open role{'s' if count != 1 else ''} matching your saved alert <strong>{escape(alert.name)}</strong>:</p>"
+        f"<ul style=\"padding:0;margin:16px 0;\">{''.join(html_items)}</ul>"
+        f"<p style=\"margin:24px 0;\"><a href=\"{escape(frontend_url)}/saved-jobs\" style=\"display:inline-block;padding:12px 24px;background:#5E1D2F;color:#FFFFFF;text-decoration:none;border-radius:10px;font-weight:600;\">Manage Job Alerts</a></p>",
+    )
+    return _send_email_message(subject, text_body, html_body, [user.email], fail_silently=fail_silently)

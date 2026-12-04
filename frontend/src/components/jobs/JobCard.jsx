@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import Badge from '../common/Badge';
+import CompanyVerificationBadge from '../common/CompanyVerificationBadge';
 import { getCurrency, formatSalaryWithCurrency } from '../../utils/currencies';
 
 export const JobCard = ({
@@ -54,9 +55,16 @@ export const JobCard = ({
             )}
           </div>
           <div>
-            <h4 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
-              {company.name || 'Confidential Employer'}
-            </h4>
+            <div className="flex items-center gap-1.5">
+              <h4 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
+                {company.name || 'Confidential Employer'}
+              </h4>
+              <CompanyVerificationBadge
+                isVerified={company.is_verified}
+                status={company.verification_status}
+                variant="compact"
+              />
+            </div>
             <Link
               to={`/jobs/${job.slug}`}
               className="font-display text-lg sm:text-xl font-bold text-wine-deep group-hover:text-wine-burgundy transition-colors line-clamp-1 mt-0.5"

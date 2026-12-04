@@ -2,22 +2,30 @@ import React from 'react';
 import {
   Bookmark,
   Briefcase,
+  CheckCircle2,
   Eye,
   Flag,
   MapPin,
   Share2,
   Sparkles,
+  Zap,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import Badge from '../../common/Badge';
 import Button from '../../common/Button';
+import CompanyVerificationBadge from '../../common/CompanyVerificationBadge';
 
 export const JobHeroCard = ({
   job,
   company,
   isSaved,
+  hasApplied = false,
+  canOneClickApply = false,
+  isOneClickApplying = false,
   onShare,
   onToggleSave,
   onReport,
+  onOneClickApply,
   onApply,
 }) => {
   return (
@@ -43,9 +51,24 @@ export const JobHeroCard = ({
           </div>
 
           <div className="space-y-1.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-wine-burgundy">
-              {company.name || 'Confidential Employer'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {company.slug ? (
+                <Link
+                  to={`/companies/${company.slug}`}
+                  className="text-xs font-bold uppercase tracking-wider text-wine-burgundy hover:underline"
+                >
+                  {company.name || 'Confidential Employer'}
+                </Link>
+              ) : (
+                <span className="text-xs font-bold uppercase tracking-wider text-wine-burgundy">
+                  {company.name || 'Confidential Employer'}
+                </span>
+              )}
+              <CompanyVerificationBadge
+                isVerified={company.is_verified}
+                status={company.verification_status}
+              />
+            </div>
             <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold text-wine-deep">
               {job.title}
             </h1>
@@ -100,14 +123,48 @@ export const JobHeroCard = ({
           >
             <Flag className="w-4 h-4" />
           </button>
-          <Button
-            variant="primary"
-            size="lg"
-            onClick={onApply}
-            className="shadow-wine-md text-sm sm:text-base px-7"
-          >
-            Apply Now
-          </Button>
+          {hasApplied ? (
+            <Button
+              variant="outline"
+              size="lg"
+              icon={CheckCircle2}
+              disabled
+              className="text-sm px-6 border-emerald-300 text-status-success bg-emerald-50/70"
+            >
+              Applied
+            </Button>
+          ) : canOneClickApply ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="lg"
+                icon={Zap}
+                isLoading={isOneClickApplying}
+                onClick={onOneClickApply}
+                className="shadow-wine-md text-sm px-5"
+                title="Submit immediately using your saved profile resume"
+              >
+                1-Click Apply
+              </Button>
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={onApply}
+                className="text-sm px-4"
+              >
+                Add Note
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={onApply}
+              className="shadow-wine-md text-sm sm:text-base px-7"
+            >
+              Apply Now
+            </Button>
+          )}
         </div>
       </div>
     </div>

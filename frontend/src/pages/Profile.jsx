@@ -20,6 +20,7 @@ import ProfileHeaderCard from '../components/profile/ProfileHeaderCard';
 import BasicProfileForm from '../components/profile/BasicProfileForm';
 import AddEducationModal from '../components/profile/AddEducationModal';
 import AddExperienceModal from '../components/profile/AddExperienceModal';
+import CoverLetterTemplatesCard from '../components/profile/CoverLetterTemplatesCard';
 
 export const Profile = () => {
   const queryClient = useQueryClient();
@@ -285,6 +286,8 @@ export const Profile = () => {
           )}
         </div>
       </section>
+
+      <CoverLetterTemplatesCard />
 
       <AddEducationModal
         isOpen={isAddEduOpen}
